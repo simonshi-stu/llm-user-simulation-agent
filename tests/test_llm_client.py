@@ -17,13 +17,23 @@ class FakeResponse:
         return self.payload
 
 
-def test_payload_includes_seed_when_set():
+def test_payload_uses_current_deepseek_flash_interface():
     llm = DeepSeekLLM(api_key="k", seed=42)
     payload = llm._build_payload(
         [{"role": "user", "content": "hi"}], 0.7, 100
     )
+    assert "seed" not in payload
+    assert payload["model"] == "deepseek-flash"
+    assert payload["thinking"] == {"type": "enabled"}
+    assert payload["reasoning_effort"] == "high"
+
+
+def test_legacy_seed_is_retained_for_non_flash_compatibility():
+    llm = DeepSeekLLM(api_key="k", chat_model="custom-model", seed=42)
+    payload = llm._build_payload(
+        [{"role": "user", "content": "hi"}], 0.7, 100
+    )
     assert payload["seed"] == 42
-    assert payload["model"] == "deepseek-chat"
 
 
 def test_payload_omits_seed_by_default():

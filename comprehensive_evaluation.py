@@ -34,8 +34,15 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import requests
 
+
+DEEPSEEK_API_BASE_URL = "https://api.deepseek.com"
+DEEPSEEK_CURRENT_MODEL = "deepseek-flash"
+DEEPSEEK_MODEL_RELEASE = "DeepSeek-V4.1-Flash-1017"
+DEEPSEEK_REASONING_EFFORTS = {"none", "low", "high", "max"}
+
+
 class DeepSeekEmbeddingModel:
-    def __init__(self, api_key: str, base_url: str = "https://api.deepseek.com/v1",
+    def __init__(self, api_key: str, base_url: str = DEEPSEEK_API_BASE_URL,
                  model: str = "deepseek-embedding"):
         self.api_key = api_key
         self.base_url = base_url
@@ -82,22 +89,40 @@ class LLMTransportError(RuntimeError):
 
 
 class DeepSeekLLM:
-    def __init__(self, api_key: str, base_url: str = "https://api.deepseek.com/v1",
-                 chat_model: str = "deepseek-chat", embedding_model: str = "deepseek-embedding",
-                 seed: int = None, json_mode: bool = False):
+    def __init__(self, api_key: str, base_url: str = DEEPSEEK_API_BASE_URL,
+                 chat_model: str = DEEPSEEK_CURRENT_MODEL,
+                 embedding_model: str = "deepseek-embedding",
+                 seed: int = None, json_mode: bool = False,
+                 thinking: str = "enabled", reasoning_effort: str = "high",
+                 timeout_seconds: int = 180, max_retries: int = 3):
         self.api_key = api_key
-        self.base_url = base_url
+        normalized_base_url = str(base_url or "").rstrip("/")
+        if normalized_base_url.casefold() == "https://api.deepseek.com/v1":
+            normalized_base_url = DEEPSEEK_API_BASE_URL
+        self.base_url = normalized_base_url
         self.chat_model = chat_model
         self.embedding_model = embedding_model
         self.seed = seed
         self.json_mode = json_mode
+        if thinking not in {"enabled", "disabled"}:
+            raise ValueError("invalid_deepseek_thinking_mode")
+        if reasoning_effort not in DEEPSEEK_REASONING_EFFORTS:
+            raise ValueError("invalid_deepseek_reasoning_effort")
+        if timeout_seconds <= 0 or max_retries < 0:
+            raise ValueError("invalid_deepseek_transport_config")
+        self.thinking = thinking
+        self.reasoning_effort = reasoning_effort
+        self.timeout_seconds = timeout_seconds
+        self.max_retries = max_retries
         self.usage = {
             "calls": 0,
             "errors": 0,
+            "retries": 0,
             "latency_seconds": 0.0,
             "prompt_tokens": 0,
             "completion_tokens": 0,
             "total_tokens": 0,
+            "reasoning_tokens": 0,
             "token_usage_available": False,
         }
 
@@ -109,8 +134,14 @@ class DeepSeekLLM:
             "max_tokens": max_tokens,
             "stream": False,
         }
-        if self.seed is not None:
+        # DeepSeek-V4.1-Flash-1017 is served by the stable ``deepseek-flash``
+        # alias. Its current API does not document ``seed``; omit it for the
+        # current model so an old reproducibility option cannot break calls.
+        if self.seed is not None and self.chat_model != DEEPSEEK_CURRENT_MODEL:
             payload["seed"] = self.seed
+        if self.chat_model == DEEPSEEK_CURRENT_MODEL:
+            payload["thinking"] = {"type": self.thinking}
+            payload["reasoning_effort"] = self.reasoning_effort
         if self.json_mode:
             payload["response_format"] = {"type": "json_object"}
         return payload
@@ -128,9 +159,35 @@ class DeepSeekLLM:
         started = time.time()
         self.usage["calls"] += 1
         try:
-            resp = requests.post(url, json=payload, headers=headers, timeout=60)
-            resp.raise_for_status()
-            data = resp.json()
+            retryable_statuses = {408, 409, 425, 429, 500, 502, 503, 504}
+            data = None
+            for attempt in range(self.max_retries + 1):
+                try:
+                    resp = requests.post(
+                        url,
+                        json=payload,
+                        headers=headers,
+                        timeout=self.timeout_seconds,
+                    )
+                    status_code = getattr(resp, "status_code", None)
+                    if (
+                        status_code in retryable_statuses
+                        and attempt < self.max_retries
+                    ):
+                        self.usage["retries"] += 1
+                        time.sleep(min(8.0, 0.5 * (2 ** attempt)))
+                        continue
+                    resp.raise_for_status()
+                    data = resp.json()
+                    break
+                except (requests.exceptions.Timeout, requests.exceptions.ConnectionError):
+                    if attempt < self.max_retries:
+                        self.usage["retries"] += 1
+                        time.sleep(min(8.0, 0.5 * (2 ** attempt)))
+                        continue
+                    raise
+            if not isinstance(data, dict):
+                raise ValueError("missing_deepseek_response")
             content = data["choices"][0]["message"]["content"]
             usage = data.get("usage")
             if isinstance(usage, dict):
@@ -144,6 +201,10 @@ class DeepSeekLLM:
                     self.usage["prompt_tokens"] += prompt_tokens
                     self.usage["completion_tokens"] += completion_tokens
                     self.usage["total_tokens"] += total_tokens
+                    details = usage.get("completion_tokens_details") or {}
+                    reasoning_tokens = details.get("reasoning_tokens", 0)
+                    if isinstance(reasoning_tokens, int) and reasoning_tokens >= 0:
+                        self.usage["reasoning_tokens"] += reasoning_tokens
                     self.usage["token_usage_available"] = True
         except Exception:
             self.usage["errors"] += 1
@@ -440,8 +501,8 @@ class ExperimentRunner:
 
     def __init__(self, data_dir: str, task_set: str, api_key: str,
                  num_tasks: int = 100, max_workers: int = 5,
-                 output_dir: str = "results", chat_model: str = "deepseek-chat",
-                 base_url: str = "https://api.deepseek.com/v1",
+                 output_dir: str = "results", chat_model: str = DEEPSEEK_CURRENT_MODEL,
+                 base_url: str = DEEPSEEK_API_BASE_URL,
                  seed: int = None, task_dir: str = None,
                  groundtruth_dir: str = None,
                  draft_temperature: float = 0.4,
@@ -1137,12 +1198,13 @@ def build_parser() -> argparse.ArgumentParser:
         help="LLM API key; falls back to DEEPSEEK_API_KEY."
     )
     parser.add_argument(
-        "--chat-model", default="deepseek-chat",
-        help="Chat model name (default: deepseek-chat)."
+        "--chat-model", default=DEEPSEEK_CURRENT_MODEL,
+        help=("Chat model name (default: deepseek-flash, served by "
+              "DeepSeek-V4.1-Flash-1017).")
     )
     parser.add_argument(
-        "--base-url", default="https://api.deepseek.com/v1",
-        help="LLM API base URL."
+        "--base-url", default=DEEPSEEK_API_BASE_URL,
+        help="LLM API base URL (default: https://api.deepseek.com)."
     )
     parser.add_argument(
         "--draft-temperature", type=float, default=0.4,

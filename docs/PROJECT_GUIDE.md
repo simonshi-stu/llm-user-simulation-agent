@@ -162,8 +162,11 @@ parse_review_result_with_status
 **LLM 客户端**
 
 - `DeepSeekLLM(api_key, base_url, chat_model, embedding_model, seed)`：
-  - `_build_payload()`：seed 非空时写入 API payload。
-  - `usage_stats()`：`calls / errors / latency_seconds`（T13）。
+  - 默认调用 `https://api.deepseek.com` 的 `deepseek-flash`，即
+    DeepSeek-V4.1-Flash-1017；旧的 `/v1` 地址会被归一化。
+  - 当前 Flash 接口使用 `thinking`、`reasoning_effort` 和 JSON output，且不发送
+    已不在当前接口文档中的 `seed`；临时网络错误按有限次数退避重试。
+  - `usage_stats()`：`calls / errors / retries / latency_seconds`（T13）。
 - `DeepSeekEmbeddingModel`：历史遗留，当前无调用点。
 
 **指标与统计（T11）**
