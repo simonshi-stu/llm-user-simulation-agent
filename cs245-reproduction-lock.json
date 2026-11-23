@@ -1,0 +1,35 @@
+{
+  "schema": "cs245.reproduction.lock.v1",
+  "harness_version": "cs245-reproduction-harness-v1",
+  "model": {
+    "id": "Qwen/Qwen3-4B-Instruct-2507",
+    "revision": "cdbee75f17c01a7cc42f958dc650907174af0554",
+    "local_files_only": true,
+    "checkpoint_path": null,
+    "checkpoint_status": "unavailable"
+  },
+  "prompts": {
+    "user_direct": "cs245.user.direct.v1",
+    "user_reflect": "cs245.user.reflect.v1",
+    "recommendation_direct": "cs245.rec.direct.v1",
+    "recommendation_batch_score": "cs245.rec.batch-score-5.v1",
+    "recommendation_friend": "cs245.rec.friend.v1"
+  },
+  "reference": {
+    "course_repository": "https://github.com/simonshi-stu/review-agent",
+    "course_observed_main": "1a01ac844a0ab2c38673cb79bac4a0dbbb6422f8",
+    "course_observed_main_status": "read_only_reference_not_proof_of_original_run_cohort",
+    "team_repository": "https://github.com/zoeshao0425/AgentSocietyChallenge",
+    "team_revision": "4f295742bb6fc83672bba7e5c45838959ac90326",
+    "team_source_sha256": {
+      "eval.py": "18634ae2259c191501422448a5bfaf85a619ec9319d1eaffc8f2ec810146bf6f",
+      "myagent2_cot_planning.py": "6f76d2734a2136c5e99b9d073011816df1b88d9907ca623a16b0374d0fc214ee",
+      "myagent2_batch_scorer.py": "6647e9be96a8778751ff66b1d579be12f2080f6704c5c4f7ce00e871b4b6575b",
+      "myagent2_friend.py": "d11574339d0f7532285c15ca1dd17645e4f22316118fe7616f5313c510a8cfe3"
+    }
+  },
+  "runtime": {
+    "python": ">=3.10",
+    "external_dependencies": []
+  }
+}
