@@ -1,6 +1,6 @@
 {
   "schema": "cs245.reproduction.lock.v1",
-  "harness_version": "cs245-reproduction-harness-v1",
+  "harness_version": "cs245-reproduction-harness-v2",
   "model": {
     "id": "Qwen/Qwen3-4B-Instruct-2507",
     "revision": "cdbee75f17c01a7cc42f958dc650907174af0554",
@@ -15,7 +15,20 @@
     "recommendation_batch_score": "cs245.rec.batch-score-5.v1",
     "recommendation_friend": "cs245.rec.friend.v1"
   },
+  "deterministic_baselines": {
+    "amazon_recommendation": {
+      "id": "deterministic-token-affinity-v1",
+      "scoring_spec_version": "cs245.amazon.rec.token-affinity.v1",
+      "prompt_version": null,
+      "model_id": null,
+      "candidate_count": 20,
+      "batch_size": 5
+    }
+  },
   "reference": {
+    "official_framework_repository": "https://github.com/tsinghua-fib-lab/AgentSocietyChallenge",
+    "official_framework_observed_main": "4bf8c0ea63d5f6e70146419941defba7fe613c45",
+    "official_framework_license_scope": "MIT software license; dataset rights remain separate",
     "course_repository": "https://github.com/simonshi-stu/review-agent",
     "course_observed_main": "1a01ac844a0ab2c38673cb79bac4a0dbbb6422f8",
     "course_observed_main_status": "read_only_reference_not_proof_of_original_run_cohort",

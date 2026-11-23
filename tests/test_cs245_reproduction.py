@@ -4,6 +4,8 @@ import pytest
 
 from cs245_reproduction import (
     ContractError,
+    _deterministic_candidate_ids,
+    deterministic_rec_rank,
     evaluate_recommendation,
     evaluate_user_modes,
     fixture_rec_rank,
@@ -82,6 +84,38 @@ def test_failed_recommendation_counts_as_miss_and_reports_reason():
     assert results["direct"]["coverage"] == 0.0
     assert results["direct"]["hr_at_1"] == 0.0
     assert results["direct"]["failure_reasons"] == {"ranking_length_mismatch": 1}
+
+
+def test_deterministic_real_baseline_freezes_candidates_and_batches_all_items():
+    pool = [f"item-{index:02d}" for index in range(30)]
+    first = _deterministic_candidate_ids(
+        "item-03", pool, task_id="task-1", seed=42
+    )
+    second = _deterministic_candidate_ids(
+        "item-03", list(reversed(pool)), task_id="task-1", seed=42
+    )
+    assert first == second
+    assert len(first) == 20
+    assert set(first) <= set(pool)
+    assert "item-03" in first
+
+    example = {
+        "task_id": "task-1",
+        "domain": "amazon",
+        "user_history": [{"stars": 5, "text": "bright clear tone"}],
+        "candidates": [
+            {
+                "item_id": item_id,
+                "history_text": "bright tone" if item_id == "item-03" else "plain",
+                "history_count": 1,
+            }
+            for item_id in first
+        ],
+    }
+    direct = deterministic_rec_rank(example, "direct")
+    batch = deterministic_rec_rank(example, "batch_score")
+    assert direct == batch
+    assert validate_ranking(batch, first) == batch
 
 
 def test_smoke_writes_receipt_and_manifest(tmp_path):

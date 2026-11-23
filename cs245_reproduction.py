@@ -12,14 +12,15 @@ import json
 import math
 import platform
 import re
+import shutil
 import sys
-from collections import Counter
+from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-HARNESS_VERSION = "cs245-reproduction-harness-v1"
+HARNESS_VERSION = "cs245-reproduction-harness-v2"
 MODEL_ID = "Qwen/Qwen3-4B-Instruct-2507"
 MODEL_REVISION = "cdbee75f17c01a7cc42f958dc650907174af0554"
 USER_DIRECT_PROMPT_VERSION = "cs245.user.direct.v1"
@@ -30,6 +31,9 @@ REC_PROMPT_VERSIONS = {
     "friend": "cs245.rec.friend.v1",
 }
 REFERENCE_REVISION = "4f295742bb6fc83672bba7e5c45838959ac90326"
+AMAZON_BASELINE_ID = "deterministic-token-affinity-v1"
+AMAZON_SCORING_SPEC_VERSION = "cs245.amazon.rec.token-affinity.v1"
+AMAZON_CANDIDATE_COUNT = 20
 FORBIDDEN_CONTEXT_KEYS = {
     "actual_rating",
     "actual_review",
@@ -55,6 +59,18 @@ def _canonical_json(value: Any) -> str:
 
 def _sha256_bytes(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
+
+
+def _sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        while chunk := handle.read(1024 * 1024):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _json_sha256(value: Any) -> str:
+    return _sha256_bytes(_canonical_json(value).encode("utf-8"))
 
 
 def _parse_time(value: Any) -> float:
@@ -388,13 +404,48 @@ def fixture_rec_rank(example: Mapping[str, Any], scheme: str) -> list[str]:
     return validate_ranking(ranking, [candidate["item_id"] for candidate in candidates])
 
 
+def deterministic_rec_rank(example: Mapping[str, Any], scheme: str) -> list[str]:
+    """Rank real-data candidates without an LLM or access to target labels."""
+
+    validate_rec_example(example)
+    if scheme not in {"direct", "batch_score"}:
+        raise ContractError(f"unsupported_deterministic_scheme:{scheme}")
+    candidates = list(example["candidates"])
+    weights = _profile_weights(example["user_history"])
+    scored: list[tuple[str, float]] = []
+    if scheme == "batch_score":
+        for start in range(0, len(candidates), 5):
+            batch = candidates[start : start + 5]
+            batch_scores = [
+                (candidate["item_id"], _candidate_score(candidate, weights))
+                for candidate in batch
+            ]
+            if len(batch_scores) != len(batch):
+                raise ContractError("batch_score_coverage")
+            scored.extend(batch_scores)
+    else:
+        scored = [
+            (candidate["item_id"], _candidate_score(candidate, weights))
+            for candidate in candidates
+        ]
+    ranking = [
+        item_id
+        for item_id, _ in sorted(scored, key=lambda row: (-row[1], row[0]))
+    ]
+    return validate_ranking(
+        ranking, [candidate["item_id"] for candidate in candidates]
+    )
+
+
 def evaluate_recommendation(
     examples: Sequence[Mapping[str, Any]],
     labels: Mapping[str, str],
     ranker: Callable[[Mapping[str, Any], str], Sequence[str]],
+    *,
+    schemes: Sequence[str] = ("direct", "batch_score", "friend"),
 ) -> dict[str, Any]:
     output: dict[str, Any] = {}
-    for scheme in ("direct", "batch_score", "friend"):
+    for scheme in schemes:
         hits = {1: 0, 3: 0, 5: 0}
         successes = 0
         failures: Counter[str] = Counter()
@@ -448,6 +499,427 @@ def evaluate_recommendation(
             "records": rows,
         }
     return output
+
+
+def _stable_candidate_key(
+    seed: int, namespace: str, task_id: str, item_id: str
+) -> str:
+    payload = f"{seed}\0{namespace}\0{task_id}\0{item_id}".encode()
+    return _sha256_bytes(payload)
+
+
+def _deterministic_candidate_ids(
+    target_item: str,
+    item_pool: Sequence[str],
+    *,
+    task_id: str,
+    seed: int,
+    candidate_count: int = AMAZON_CANDIDATE_COUNT,
+) -> list[str]:
+    if candidate_count < 2:
+        raise ContractError("candidate_count_too_small")
+    pool = sorted(set(item_pool))
+    if target_item not in pool:
+        raise ContractError("target_not_in_prior_item_pool")
+    distractors = [item_id for item_id in pool if item_id != target_item]
+    if len(distractors) < candidate_count - 1:
+        raise ContractError("candidate_pool_too_small")
+    distractors.sort(
+        key=lambda item_id: (
+            _stable_candidate_key(seed, "select", task_id, item_id),
+            item_id,
+        )
+    )
+    selected = [target_item, *distractors[: candidate_count - 1]]
+    selected.sort(
+        key=lambda item_id: (
+            _stable_candidate_key(seed, "order", task_id, item_id),
+            item_id,
+        )
+    )
+    if len(selected) != candidate_count or len(set(selected)) != candidate_count:
+        raise ContractError("candidate_freeze_invalid")
+    return selected
+
+
+def _write_jsonl(path: Path, rows: Iterable[Mapping[str, Any]]) -> None:
+    with path.open("w", encoding="utf-8", newline="\n") as handle:
+        for row in rows:
+            handle.write(_canonical_json(row) + "\n")
+
+
+def run_amazon_recommendation_baselines(
+    source_path: Path,
+    prepared_dir: Path,
+    output_dir: Path,
+    *,
+    seed: int = 42,
+    candidate_count: int = AMAZON_CANDIDATE_COUNT,
+) -> Path:
+    """Run two deterministic recommendation schemes on the real Amazon cohort."""
+
+    from amazon_p0 import (
+        LICENSE_NOTE,
+        LICENSE_STATUS,
+        SOURCE_FILE_URL,
+        SOURCE_PAGE_URL,
+        _artifact_gate,
+        _read_json,
+        _read_jsonl,
+        _reconstruct_selection,
+        _validated_policy,
+        load_source_records,
+    )
+
+    source = source_path.resolve()
+    prepared = prepared_dir.resolve()
+    output = output_dir.resolve()
+    if candidate_count != AMAZON_CANDIDATE_COUNT:
+        raise ContractError("candidate_count_must_be_20")
+    if not source.is_file():
+        raise ContractError("amazon_source_missing")
+    if not prepared.is_dir():
+        raise ContractError("amazon_prepared_dir_missing")
+    if output.exists():
+        raise FileExistsError(output)
+
+    _artifact_gate(prepared)
+    policy = _read_json(prepared / "p0_policy.json")
+    validated = _validated_policy(policy)
+    source_info = policy.get("source")
+    if not isinstance(source_info, Mapping):
+        raise ContractError("amazon_source_policy_missing")
+    source_sha256 = _sha256_file(source)
+    if source_sha256 != source_info.get("sha256"):
+        raise ContractError("amazon_source_sha256_mismatch")
+    if source.stat().st_size != source_info.get("compressed_bytes"):
+        raise ContractError("amazon_source_size_mismatch")
+
+    source_records, source_audit = load_source_records(source)
+    normalized = _read_jsonl(prepared / "normalized_reviews.jsonl")
+    if source_records != normalized:
+        raise ContractError("amazon_normalized_source_mismatch")
+    if len(normalized) != source_info.get("valid_rows"):
+        raise ContractError("amazon_normalized_count_mismatch")
+
+    tasks = _read_jsonl(prepared / "tasks" / "p0.jsonl")
+    if len(tasks) != validated["selected_tasks"]:
+        raise ContractError("amazon_task_count_mismatch")
+    reconstructed_cut, reconstructed_ids, region_rows = _reconstruct_selection(
+        prepared, validated
+    )
+    if (
+        reconstructed_cut != validated["cut_day"]
+        or region_rows != validated["target_region_rows"]
+        or reconstructed_ids
+        != [row.get("target_review_id") for row in tasks]
+    ):
+        raise ContractError("amazon_selection_reconstruction_mismatch")
+
+    cut_day = validated["cut_day"]
+    history = [row for row in normalized if row.get("timestamp") < cut_day]
+    if len(history) != validated["history_rows"]:
+        raise ContractError("amazon_history_count_mismatch")
+    if any(row.get("timestamp") >= cut_day for row in history):
+        raise ContractError("amazon_history_not_strictly_prior")
+
+    by_user: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    by_item: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for row in history:
+        by_user[row["user_id"]].append(row)
+        by_item[row["item_id"]].append(row)
+    item_pool = sorted(by_item)
+    item_profiles = {
+        item_id: {
+            "item_id": item_id,
+            "history_text": "\n".join(
+                str(row.get("text", "")) for row in rows
+            ),
+            "history_count": len(rows),
+        }
+        for item_id, rows in by_item.items()
+    }
+
+    examples: list[dict[str, Any]] = []
+    cohort_rows: list[dict[str, Any]] = []
+    excluded = Counter()
+    candidate_fingerprint_rows: list[dict[str, Any]] = []
+    input_fingerprint_rows: list[dict[str, Any]] = []
+    for task in tasks:
+        source_task_index = task.get("task_index")
+        target_item = task.get("item_id")
+        user_id = task.get("user_id")
+        target_date = task.get("target_date")
+        if (
+            not isinstance(source_task_index, int)
+            or not isinstance(target_item, str)
+            or not isinstance(user_id, str)
+            or not isinstance(target_date, str)
+        ):
+            raise ContractError("amazon_task_malformed")
+        if target_date < cut_day:
+            raise ContractError("amazon_target_before_cut")
+        if target_item not in by_item:
+            excluded["target_not_seen_before_cut"] += 1
+            continue
+        task_id = f"amazon-mi-p0-rec-{source_task_index:04d}"
+        candidate_ids = _deterministic_candidate_ids(
+            target_item,
+            item_pool,
+            task_id=task_id,
+            seed=seed,
+            candidate_count=candidate_count,
+        )
+        user_history = [
+            {"stars": row["stars"], "text": row.get("text", "")}
+            for row in by_user.get(user_id, [])
+        ]
+        candidates = [item_profiles[item_id] for item_id in candidate_ids]
+        example = {
+            "task_id": task_id,
+            "domain": "amazon_musical_instruments_2014_5core",
+            "user_history": user_history,
+            "candidates": candidates,
+        }
+        validate_rec_example(example)
+        examples.append(example)
+        cohort_rows.append(
+            {
+                "task_id": task_id,
+                "source_task_index": source_task_index,
+                "target_date": target_date,
+                "candidate_count": len(candidate_ids),
+                "user_history_count": len(user_history),
+            }
+        )
+        candidate_fingerprint_rows.append(
+            {"task_id": task_id, "candidate_ids": candidate_ids}
+        )
+        input_fingerprint_rows.append(example)
+
+    if not examples:
+        raise ContractError("amazon_no_aligned_tasks")
+
+    schemes = ("direct", "batch_score")
+    predictions: dict[str, dict[str, list[str]]] = {
+        scheme: {} for scheme in schemes
+    }
+    for scheme in schemes:
+        for example in examples:
+            predictions[scheme][example["task_id"]] = deterministic_rec_rank(
+                example, scheme
+            )
+
+    truth_rows = _read_jsonl(prepared / "groundtruth" / "p0.jsonl")
+    truth_by_index: dict[int, dict[str, Any]] = {}
+    for row in truth_rows:
+        index = row.get("task_index")
+        if not isinstance(index, int) or index in truth_by_index:
+            raise ContractError("amazon_groundtruth_malformed")
+        truth_by_index[index] = row
+    labels: dict[str, str] = {}
+    label_fingerprint_rows: list[dict[str, str]] = []
+    target_positions = Counter()
+    for cohort in cohort_rows:
+        index = cohort["source_task_index"]
+        truth = truth_by_index.get(index)
+        task = tasks[index] if 0 <= index < len(tasks) else None
+        if (
+            truth is None
+            or task is None
+            or truth.get("item_id") != task.get("item_id")
+            or truth.get("user_id") != task.get("user_id")
+            or truth.get("target_date") != task.get("target_date")
+            or truth.get("target_review_id") != task.get("target_review_id")
+        ):
+            raise ContractError("amazon_groundtruth_identity_mismatch")
+        task_id = cohort["task_id"]
+        target = truth["item_id"]
+        labels[task_id] = target
+        label_fingerprint_rows.append(
+            {"task_id": task_id, "target_item_id": target}
+        )
+        candidate_ids = next(
+            row["candidate_ids"]
+            for row in candidate_fingerprint_rows
+            if row["task_id"] == task_id
+        )
+        target_positions[str(candidate_ids.index(target) + 1)] += 1
+
+    def frozen_ranker(example: Mapping[str, Any], scheme: str) -> Sequence[str]:
+        return predictions[scheme][str(example["task_id"])]
+
+    results = evaluate_recommendation(
+        examples, labels, frozen_ranker, schemes=schemes
+    )
+    prediction_fingerprint = [
+        {
+            "task_id": str(example["task_id"]),
+            "scheme": scheme,
+            "ranking": predictions[scheme][str(example["task_id"])],
+        }
+        for scheme in schemes
+        for example in examples
+    ]
+
+    try:
+        output.mkdir(parents=True)
+        task_index_path = output / "task-index.jsonl"
+        scoring_path = output / "scoring.jsonl"
+        receipt_path = output / "amazon-recommendation-receipt.json"
+        _write_jsonl(task_index_path, cohort_rows)
+        scoring_rows = []
+        for scheme in schemes:
+            for row in results[scheme]["records"]:
+                scoring_rows.append(
+                    {
+                        "task_id": row["task_id"],
+                        "scheme": scheme,
+                        "status": row["status"],
+                        "candidate_count": row["candidate_count"],
+                        "target_rank": row["target_rank"],
+                        "failure_reason": row.get("failure_reason"),
+                    }
+                )
+        _write_jsonl(scoring_path, scoring_rows)
+        dates = [row["target_date"] for row in cohort_rows]
+        receipt = {
+            "schema": "cs245.amazon.recommendation-baseline.v1",
+            "created_utc": datetime.now(timezone.utc).isoformat(),  # noqa: UP017
+            "classification": "independent_amazon_reconstruction_comparison",
+            "not_yelp_reproduction": True,
+            "baseline": {
+                "id": AMAZON_BASELINE_ID,
+                "scoring_spec_version": AMAZON_SCORING_SPEC_VERSION,
+                "prompt_version": None,
+                "model_id": None,
+                "model_revision": None,
+                "checkpoint_loaded": False,
+                "model_inference_executed": False,
+                "description": (
+                    "Token affinity from strictly prior user reviews to "
+                    "strictly prior candidate-item review text."
+                ),
+            },
+            "source": {
+                "path": str(source),
+                "file_name": source.name,
+                "bytes": source.stat().st_size,
+                "sha256": source_sha256,
+                "source_url": SOURCE_FILE_URL,
+                "page_url": SOURCE_PAGE_URL,
+                "license_status": LICENSE_STATUS,
+                "license_note": LICENSE_NOTE,
+                "parsed_rows": source_audit["parsed_rows"],
+                "valid_rows": source_audit["valid_rows"],
+            },
+            "temporal_protocol": {
+                "time_field": "unixReviewTime",
+                "time_granularity": "UTC calendar day",
+                "cut_day": cut_day,
+                "same_day_policy": "same-day rows are not prior history",
+                "history_policy": "frozen rows with timestamp strictly before cut_day",
+                "history_rows": len(history),
+                "target_region_rows": validated["target_region_rows"],
+                "source_tasks": len(tasks),
+                "aligned_tasks": len(examples),
+                "excluded_tasks": len(tasks) - len(examples),
+                "excluded_reasons": dict(sorted(excluded.items())),
+                "target_date_min": min(dates),
+                "target_date_max": max(dates),
+                "tasks_with_user_history": sum(
+                    bool(example["user_history"]) for example in examples
+                ),
+            },
+            "candidate_protocol": {
+                "candidate_count": candidate_count,
+                "prior_item_pool_count": len(item_pool),
+                "target_eligibility": "target item observed strictly before cut_day",
+                "distractors": (
+                    "19 prior-item-pool items selected by SHA256(seed, task_id, item_id)"
+                ),
+                "ordering": (
+                    "all 20 IDs ordered by a separate SHA256 namespace"
+                ),
+                "same_candidates_for_all_schemes": True,
+                "target_inferred_from_position": False,
+                "exact_permutation_required": True,
+                "target_input_position_distribution": dict(
+                    sorted(target_positions.items(), key=lambda row: int(row[0]))
+                ),
+            },
+            "hashes": {
+                "code_sha256": _sha256_file(Path(__file__).resolve()),
+                "policy_sha256": _sha256_file(prepared / "p0_policy.json"),
+                "manifest_sha256": _sha256_file(prepared / "manifest.json"),
+                "normalized_reviews_sha256": _sha256_file(
+                    prepared / "normalized_reviews.jsonl"
+                ),
+                "runtime_reviews_sha256": _sha256_file(
+                    prepared / "runtime_reviews.jsonl"
+                ),
+                "source_tasks_sha256": _sha256_file(
+                    prepared / "tasks" / "p0.jsonl"
+                ),
+                "source_labels_sha256": _sha256_file(
+                    prepared / "groundtruth" / "p0.jsonl"
+                ),
+                "aligned_task_index_sha256": _json_sha256(cohort_rows),
+                "candidate_sets_sha256": _json_sha256(
+                    candidate_fingerprint_rows
+                ),
+                "labels_sha256": _json_sha256(label_fingerprint_rows),
+                "model_inputs_sha256": _json_sha256(input_fingerprint_rows),
+                "predictions_sha256": _json_sha256(prediction_fingerprint),
+            },
+            "results": {
+                scheme: {
+                    key: value
+                    for key, value in results[scheme].items()
+                    if key != "records"
+                }
+                | {"parse_failures": 0}
+                for scheme in schemes
+            },
+            "friend_scheme": {
+                "status": "not_applicable",
+                "reason": "No legal local friend metadata is present.",
+            },
+            "runtime": {
+                "python": sys.version.split()[0],
+                "implementation": platform.python_implementation(),
+                "platform": platform.platform(),
+                "external_dependencies": [],
+            },
+            "outputs": {
+                "task_index": str(task_index_path),
+                "scoring": str(scoring_path),
+                "receipt": str(receipt_path),
+            },
+            "privacy": (
+                "Receipt and scoring output contain no raw review text, user "
+                "IDs, item IDs, labels, or rankings."
+            ),
+        }
+        receipt_path.write_text(
+            json.dumps(receipt, ensure_ascii=False, indent=2) + "\n",
+            encoding="utf-8",
+        )
+        manifest_path = output / "SHA256SUMS.json"
+        manifest = {
+            "schema": "cs245.reproduction.manifest.v1",
+            "files": _file_manifest(
+                output, [receipt_path, scoring_path, task_index_path]
+            ),
+        }
+        manifest_path.write_text(
+            json.dumps(manifest, ensure_ascii=False, indent=2) + "\n",
+            encoding="utf-8",
+        )
+        return receipt_path
+    except BaseException:
+        shutil.rmtree(output, ignore_errors=True)
+        raise
 
 
 def synthetic_fixtures() -> tuple[list[dict[str, Any]], dict[str, Any], list[dict[str, Any]], dict[str, str]]:
@@ -631,6 +1103,14 @@ def _build_parser() -> argparse.ArgumentParser:
     subparsers = parser.add_subparsers(dest="command", required=True)
     smoke = subparsers.add_parser("smoke", help="Run deterministic synthetic interface smoke.")
     smoke.add_argument("--output-dir", type=Path, required=True)
+    amazon = subparsers.add_parser(
+        "amazon-baseline",
+        help="Run deterministic direct and batch-5 ranking on real Amazon data.",
+    )
+    amazon.add_argument("--source", type=Path, required=True)
+    amazon.add_argument("--prepared-dir", type=Path, required=True)
+    amazon.add_argument("--output-dir", type=Path, required=True)
+    amazon.add_argument("--seed", type=int, default=42)
     return parser
 
 
@@ -640,6 +1120,24 @@ def main(argv: Sequence[str] | None = None) -> int:
         try:
             receipt = run_smoke(args.output_dir)
         except (ContractError, FileExistsError, OSError) as exc:
+            print(json.dumps({"status": "failed", "reason": str(exc)}, sort_keys=True))
+            return 2
+        print(json.dumps({"status": "ok", "receipt": str(receipt)}, sort_keys=True))
+        return 0
+    if args.command == "amazon-baseline":
+        try:
+            receipt = run_amazon_recommendation_baselines(
+                args.source,
+                args.prepared_dir,
+                args.output_dir,
+                seed=args.seed,
+            )
+        except (
+            ContractError,
+            FileExistsError,
+            OSError,
+            ValueError,
+        ) as exc:
             print(json.dumps({"status": "failed", "reason": str(exc)}, sort_keys=True))
             return 2
         print(json.dumps({"status": "ok", "receipt": str(receipt)}, sort_keys=True))
