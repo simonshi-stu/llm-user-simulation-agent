@@ -20,8 +20,16 @@ jobs:
       - name: Lint
         run: ruff check .
 
+      # pytest.ini collects both tests/ and evaluation/amazon_instruments/tests.
       - name: Offline tests (no API key, no simulator framework)
-        run: python -m pytest -q
+        run: python -m pytest -q -rs
 
       - name: No-network smoke check
         run: python comprehensive_evaluation.py --dry-run
+
+      - name: Evaluation module smoke check (contract self-check + synthetic demo build)
+        working-directory: evaluation/amazon_instruments
+        run: |
+          python -m amazon_eval_agent validate --check
+          python -m amazon_eval_agent.demo --output "$RUNNER_TEMP/amazon_eval_demo"
+          ls "$RUNNER_TEMP/amazon_eval_demo"

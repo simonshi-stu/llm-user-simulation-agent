@@ -11,7 +11,7 @@ This is not a bot for posting reviews, and it does not claim to know what the re
 - **[AgentSociety](https://github.com/tsinghua-fib-lab/AgentSociety)** (FIB Lab, Tsinghua University). This project explicitly acknowledges and follows its LLM social-simulation research context; AgentSociety itself is not vendored here.
 - **[AgentSocietyChallenge](https://github.com/tsinghua-fib-lab/AgentSocietyChallenge)** (FIB Lab, Tsinghua University, MIT License). The direct framework called by the earlier Agent A course pipeline: the project installs `websocietysimulator==1.0.0a30` from PyPI for the simulation environment, agent base classes, task interaction tools, and framework evaluation interfaces.
 - **Amazon Product Data (2014), Musical Instruments 5-core reviews**, maintained by Julian McAuley's group at UC San Diego. The dataset page is [here](https://cseweb.ucsd.edu/~jmcauley/datasets/amazon/links.html). Raw reviews, target labels, and private run files are not distributed in this repository. Public availability does not settle redistribution or commercial-use rights.
-- **[Project B: Amazon review evaluation and diagnostics](https://github.com/simonshi-stu/amazon-instruments-evaluation-agent)**. The independent evaluation side of this work.
+- **[Project B: Amazon review evaluation and diagnostics](evaluation/amazon_instruments/)**. The independent evaluation side of this work, now merged into this repository under `evaluation/amazon_instruments/`.
 
 The people and organisations above provided framework code, data, or hosting. They did not write this project's design and do not endorse its conclusions.
 
@@ -76,7 +76,7 @@ Concrete questions this setup can support:
 - The earlier partial DeepSeek run was stopped and is not a complete benchmark result; future full evaluation will not use DeepSeek.
 - Human review of style and rating-review consistency has not been performed.
 - Memory is in-run only; it does not survive a restart and has not shown a measured benefit.
-- The public repository publishes the generation side; the independent evaluation side remains in [Project B](https://github.com/simonshi-stu/amazon-instruments-evaluation-agent).
+- The generation side and the evaluation sub-module ([`evaluation/amazon_instruments/`](evaluation/amazon_instruments/)) are not yet connected through real run results; see section 5.
 
 The short version: **source parsing and offline engineering checks have reproducible results; current-model full-quality evidence is still missing.**
 
@@ -85,10 +85,10 @@ The short version: **source parsing and offline engineering checks have reproduc
 The development workspace was validated as one context containing:
 
 - **A, generation:** user profiling, reference reviews, conditional reflection/repair, in-run Memory, temporal-safe context, the Amazon source adapter, and four deterministic rating baselines.
-- **B, evaluation:** an independent result contract, rating/coverage/failure diagnostics, evidence-constrained checks, and export acceptance. B's code and Git history remain in its separate repository.
+- **B, evaluation:** an independent result contract, rating/coverage/failure diagnostics, evidence-constrained checks, and export acceptance. B's code and `main`-branch Git history now live in `evaluation/amazon_instruments/`.
 - **Public boundary:** only versioned predictions and diagnostics cross the boundary; target labels, prompts, raw reviews, and per-record private outputs do not.
 
-This publication is a **reviewed source-snapshot consolidation, not a merge of the two repositories' Git histories**. This repository publishes the A side and public documentation; Project B does not become part of this repository because the development workspace combined the acceptance context.
+The A side is a reviewed source snapshot; B's `main`-branch history has been merged in full under `evaluation/amazon_instruments/` (the old repository stays, with a migration note at the top of its README). B still runs as an independent sub-module and does not import A's code.
 
 The next path is:
 
@@ -97,7 +97,29 @@ The next path is:
 3. Run the batch evaluation with raw data, labels, prompts, model outputs, and per-record results kept only in Drive/Colab; publish only de-identified aggregate status.
 4. Send the result to Project B for independent scoring and diagnosis, then run same-task Memory pairing; do not report a benefit without denominators and coverage.
 
-## 5. How to use it
+## 5. The evaluation sub-module `evaluation/amazon_instruments/`
+
+The former standalone evaluation repository (Project B, `amazon-instruments-evaluation-agent`) has been merged, with its Git history, into [`evaluation/amazon_instruments/`](evaluation/amazon_instruments/). It keeps its own README. It is a stdlib-only Python package, `amazon_eval_agent`, and does not import this repository's generation code or the simulator framework.
+
+How the two parts relate, stated as they are today:
+
+- **Intended split:** the generation side (repository root) produces simulated ratings and reviews; the evaluation sub-module checks result files, computes error/coverage/failure metrics, and refuses to conclude when evidence is missing. The only interface is the versioned result contract `simulation_run.v1`.
+- **What the sub-module does now:** strict validation of `simulation_run.v1` artifacts (the `validate` command) and a synthetic demo that exercises the scoring rules (MAE, RMSE, within-one-star, coverage, common-task comparison) on hand-written data.
+- **What is not wired up:** `main` does **not** contain the generation-side exporter for `simulation_run.v1` (the `user_simulator_project` exporter only exists on a development branch), and the sub-module's scoring does not yet read real run results. So the "generate → export → score" pipeline is **not connected on `main`**; the two parts are tested independently.
+- **Contract drift checks:** the sub-module includes mirror tests that compare its contract with the generation-side mirror. When that mirror is absent (as on `main`), those 3 tests skip explicitly instead of passing silently.
+
+From the repository root:
+
+```powershell
+python -m pytest -q          # runs both tests/ and evaluation/amazon_instruments/tests
+cd evaluation/amazon_instruments
+python -m amazon_eval_agent validate --check
+python -m amazon_eval_agent.demo --output _site
+```
+
+CI runs all tests plus a smoke check of `validate --check` and the synthetic demo build.
+
+## 6. How to use it
 
 There is **no plugin and no hosted backend**. This is a Python project that runs locally (or in a notebook/Colab session). It needs an LLM client for real generation, but the test and contract paths use fakes and need no API key.
 
@@ -110,7 +132,7 @@ python -m pip install -r requirements.txt
 python -m pytest -q
 ```
 
-The upstream framework is installed from PyPI; it is not vendored in this repository. Keep API keys in a local `.env` or environment variable, never in the repository.
+`pytest` runs both the root `tests/` and the evaluation sub-module's tests. The upstream framework is installed from PyPI; it is not vendored in this repository. Keep API keys in a local `.env` or environment variable, never in the repository.
 
 ### Run the published source-only preview
 
@@ -131,7 +153,7 @@ python -m user_simulator_project --dry-run
 python -m user_simulator_project --synthetic --max-tasks 3 --output-dir results/stage1_demo
 ```
 
-The output directory must be new and inside the repository's ignored `results/` or `Dataset/` tree. The exporter writes a temporary part file, validates it, and publishes it without overwriting an existing artifact. When the local tree is available, validate the result in Project B:
+The output directory must be new and inside the repository's ignored `results/` or `Dataset/` tree. The exporter writes a temporary part file, validates it, and publishes it without overwriting an existing artifact. When the local tree is available, validate the result from the evaluation sub-module directory `evaluation/amazon_instruments/`:
 
 ```powershell
 python -m amazon_eval_agent validate --input "<absolute-path>/simulation_run.v1.json" --json
@@ -151,13 +173,13 @@ If you run any local demo server, bind it to `127.0.0.1` and keep it off the pub
 - Do not send raw reviews, target labels, prompts, or run artifacts to a third-party model without permission and a defined budget.
 - Do not treat a successful fake run or a passing contract test as evidence of real model quality.
 
-## 6. Where to read more
+## 7. Where to read more
 
 - [Dataset choices and licensing notes](docs/DATASETS.md)
 - [Capabilities, metrics, hallucination checks, and memory](docs/AGENT_CAPABILITIES.md)
 - [Step-by-step development plan and acceptance criteria](docs/DEVELOPMENT_PLAN.md)
 - [Public status report for 2026-10-28](docs/STATUS_2026-10-28.md)
 - [P0 data protocol](docs/P0_IMPLEMENTATION_GUIDE.md) / [P1 reliability workflow](docs/P1_IMPLEMENTATION_GUIDE.md) / [synthetic demo](docs/P3_IMPLEMENTATION_GUIDE.md)
-- [Project B: evaluation and diagnostics](https://github.com/simonshi-stu/amazon-instruments-evaluation-agent)
+- [Evaluation sub-module (Project B): evaluation and diagnostics](evaluation/amazon_instruments/README.md)
 
 If you remember one thing: **this project is a controlled user-simulation prototype, not a proven personalised recommendation system.**

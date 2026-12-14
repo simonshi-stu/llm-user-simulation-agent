@@ -1,5 +1,7 @@
 # pytest plus the runtime subset needed to import comprehensive_evaluation
 # in offline tests (the heavy simulator framework is intentionally excluded).
+# The evaluation sub-module (evaluation/amazon_instruments) is stdlib-only and
+# needs nothing beyond pytest.
 pytest>=8.0
 numpy>=1.24,<3
 requests>=2.31

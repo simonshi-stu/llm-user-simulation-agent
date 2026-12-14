@@ -11,7 +11,7 @@
 - **[AgentSociety](https://github.com/tsinghua-fib-lab/AgentSociety)**（清华大学 FIB Lab）。本项目明确致谢并沿用其 LLM 社会模拟研究语境；本仓库没有复制或内嵌 AgentSociety 本身。
 - **[AgentSocietyChallenge](https://github.com/tsinghua-fib-lab/AgentSocietyChallenge)**（清华大学 FIB Lab，MIT License）。早期 Agent A 课程链路调用的直接框架：通过 PyPI 安装 `websocietysimulator==1.0.0a30`，使用其模拟环境、Agent 基类、任务交互工具和框架评测接口。
 - **Amazon Product Data（2014）Musical Instruments 5-core 评论**，由加州大学圣地亚哥分校 Julian McAuley 团队维护，数据入口在[这里](https://cseweb.ucsd.edu/~jmcauley/datasets/amazon/links.html)。本仓库不分发原始评论、目标标签或私有运行文件。“网上可以下载”不等于可以自由再分发或商用。
-- **[项目 B：Amazon 评论评测与诊断](https://github.com/simonshi-stu/amazon-instruments-evaluation-agent)**。同一项工作的独立评测侧。
+- **[项目 B：Amazon 评论评测与诊断](evaluation/amazon_instruments/)**。同一项工作的独立评测侧，现已并入本仓库的 `evaluation/amazon_instruments/` 子目录。
 
 以上个人和机构提供了框架代码、数据或托管能力，但没有参与本项目的设计，也不为项目结论背书。
 
@@ -76,7 +76,7 @@ LLM 初稿 -> 校验 -> 必要时最多修复一次
 - 之前的 DeepSeek 部分运行已停止，不能当作完整评测结果；后续全量评测不使用 DeepSeek。
 - 没有做真人风格评审，也没有评“评分和评论是否一致”。
 - Memory 只在单次运行内有效，重启就没了，也没有测出收益。
-- 当前公开仓库发布的是生成侧；独立评测侧仍在 [项目 B](https://github.com/simonshi-stu/amazon-instruments-evaluation-agent)。
+- 生成侧和评测子模块（[`evaluation/amazon_instruments/`](evaluation/amazon_instruments/)）还没有通过真实运行结果连起来，见第 5 节。
 
 一句话：**源解析和离线工程检查已有可复核结果；当前模型的全量质量仍没有证据。**
 
@@ -93,10 +93,10 @@ LLM 初稿 -> 校验 -> 必要时最多修复一次
 开发 workspace 将以下内容放在同一套验收上下文中：
 
 - **A：生成侧**：用户画像、参考评论、条件反思／修复、运行内 Memory、时间安全上下文、Amazon 源适配和四种确定性评分基线。
-- **B：评测侧**：独立结果契约、评分/覆盖/失败诊断、证据约束和导出验收；B 的代码和 Git 历史仍保留在独立仓库。
+- **B：评测侧**：独立结果契约、评分/覆盖/失败诊断、证据约束和导出验收；B 的代码和 Git 历史已并入 `evaluation/amazon_instruments/`。
 - **公共边界**：只交换版本化预测结果和诊断，不交换目标标签、Prompt、原始评论或逐记录私有输出。
 
-这次发布是**经过审查的源码快照整合，不是把两个仓库的 Git 历史合并**。本仓库发布 A 侧代码和公开说明；项目 B 不会因为开发 workspace 的组合而变成这个仓库的一部分。
+A 侧是经过审查的源码快照；B 侧 `main` 分支的 Git 历史已整体并入 `evaluation/amazon_instruments/`（原仓库保留，只在 README 顶部注明迁移）。B 仍作为独立子模块运行，不导入 A 的代码。
 
 下一步按以下顺序进行：
 
@@ -105,7 +105,29 @@ LLM 初稿 -> 校验 -> 必要时最多修复一次
 3. 批量评测：仅在 Drive/Colab 保存 raw、标签、Prompt、模型输出和逐记录结果；只向公开仓库发布去标识的汇总状态。
 4. 独立交给项目 B 评分和诊断，再做有/无 Memory 的同任务配对；没有分母和覆盖率时不报告收益。
 
-## 5. 怎么使用？
+## 5. 评测子模块 `evaluation/amazon_instruments/`
+
+原来独立的评测仓库（项目 B，`amazon-instruments-evaluation-agent`）已带着 Git 历史并入本仓库的 [`evaluation/amazon_instruments/`](evaluation/amazon_instruments/) 目录，并保留自己的 README。它是只用标准库的 Python 包 `amazon_eval_agent`，不导入本仓库的生成代码，也不依赖模拟框架。
+
+两边的关系，按目前实际情况说：
+
+- **设计上的分工：**生成侧（本仓库根目录）负责模拟评分和评论；评测子模块负责检查结果文件、计算误差/覆盖/失败，并在证据不足时拒绝下结论。两边只通过版本化结果契约 `simulation_run.v1` 交换数据。
+- **评测子模块现在能做的：**严格校验 `simulation_run.v1` 结果文件（`validate` 命令），以及用手写合成数据构建评测口径 Demo（MAE、RMSE、±1 星、覆盖率、共同任务比较）。
+- **还没有接通的：**本仓库 `main` 上**没有**导出 `simulation_run.v1` 的生成侧代码（导出器 `user_simulator_project` 只在开发分支上），评测子模块的评分也还没有读取真实运行结果。也就是说，“生成 → 导出 → 评测打分”这条流水线目前**没有在 `main` 上连起来**，两部分各自独立测试。
+- **契约一致性检查：**子模块里有镜像对比测试，会把评测侧契约和生成侧镜像逐项比对；生成侧镜像不在 `main` 上时这 3 项测试会明确跳过，而不是假装通过。
+
+在仓库根目录运行：
+
+```powershell
+python -m pytest -q          # 同时跑根目录 tests/ 和 evaluation/amazon_instruments/tests
+cd evaluation/amazon_instruments
+python -m amazon_eval_agent validate --check
+python -m amazon_eval_agent.demo --output _site
+```
+
+CI 会跑全部测试，并对评测子模块做 `validate --check` 和合成 Demo 构建的冒烟检查。
+
+## 6. 怎么使用？
 
 这里**没有插件，也没有在线后端**。它是一个本地运行的 Python 项目，也可以在 notebook／Colab 里跑。真实生成需要接 LLM；测试和契约路径使用 fake，不需要 API key。
 
@@ -118,7 +140,7 @@ python -m pip install -r requirements.txt
 python -m pytest -q
 ```
 
-上游框架从 PyPI 安装，没有复制进本仓库。API key 放在本地 `.env` 或环境变量里，不要提交到仓库。
+`pytest` 会同时运行根目录 `tests/` 和评测子模块的测试。上游框架从 PyPI 安装，没有复制进本仓库。API key 放在本地 `.env` 或环境变量里，不要提交到仓库。
 
 ### 运行已发布的 source-only 预览
 
@@ -139,7 +161,7 @@ python -m user_simulator_project --dry-run
 python -m user_simulator_project --synthetic --max-tasks 3 --output-dir results/stage1_demo
 ```
 
-输出目录必须是全新的，并且位于仓库里被忽略的 `results/` 或 `Dataset/` 目录下。导出器会先写临时文件、校验，再以不覆盖的方式发布；已有文件不会被替换。本地目录可用时，在项目 B 里验证：
+输出目录必须是全新的，并且位于仓库里被忽略的 `results/` 或 `Dataset/` 目录下。导出器会先写临时文件、校验，再以不覆盖的方式发布；已有文件不会被替换。本地目录可用时，在评测子模块 `evaluation/amazon_instruments/` 目录下验证：
 
 ```powershell
 python -m amazon_eval_agent validate --input "<绝对路径>/simulation_run.v1.json" --json
@@ -159,13 +181,13 @@ python -m amazon_eval_agent validate --input "<绝对路径>/simulation_run.v1.j
 - 未经许可、没有明确预算，不要把原始评论、目标标签、Prompt 或运行结果发给第三方模型。
 - 不要把 fake 跑通或契约测试通过，当成真实模型效果。
 
-## 6. 继续阅读
+## 7. 继续阅读
 
 - [数据集选择与许可说明](docs/DATASETS.md)
 - [能力、指标、幻觉检查与 Memory](docs/AGENT_CAPABILITIES.md)
 - [分步开发计划与验收标准](docs/DEVELOPMENT_PLAN.md)
 - [2026-10-28 公开状态报告](docs/STATUS_2026-10-28.md)
 - [P0 数据协议](docs/P0_IMPLEMENTATION_GUIDE.md) / [P1 可靠工作流](docs/P1_IMPLEMENTATION_GUIDE.md) / [合成 Demo](docs/P3_IMPLEMENTATION_GUIDE.md)
-- [项目 B：评测与诊断](https://github.com/simonshi-stu/amazon-instruments-evaluation-agent)
+- [评测子模块（项目 B）：评测与诊断](evaluation/amazon_instruments/README.md)
 
 如果只记住一句话：**这是一个受控的用户模拟原型，不是已经证明有效的个性化推荐系统。**

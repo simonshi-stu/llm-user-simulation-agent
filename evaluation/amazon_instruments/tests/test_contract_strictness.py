@@ -23,7 +23,9 @@ from amazon_eval_agent.samples import synthetic_sample_payload
 from tests import helpers
 
 EXPECTED_SCHEMA_HASH = "70256fa957a3103e2892f3e3a22e67b23b2a85c1a9ac66c05b18a7418f0da85c"
-USER_SIM_REPO = Path(__file__).resolve().parents[2] / "llm-user-simulation-agent-dual"
+# Producer-side mirror lives at the root of the merged repository
+# (user_simulator_project/); it is not on main yet, so these checks skip.
+USER_SIM_REPO = Path(__file__).resolve().parents[3]
 
 
 def _validate(document: dict) -> contract.ArtifactValidation:
@@ -67,7 +69,7 @@ def test_handwritten_sample_validates() -> None:
 
 def test_mirror_schema_hash_matches_user_simulation_mirror() -> None:
     if not (USER_SIM_REPO / "user_simulator_project" / "simulation_run_v1.py").is_file():
-        pytest.skip("sibling simulation contract mirror not present (an empty directory is not source recovery)")
+        pytest.skip("producer contract mirror (user_simulator_project) not present in this repo (an empty directory is not source recovery)")
     code = (
         "from user_simulator_project import simulation_run_v1 as c; "
         "print(c.schema_hash())"

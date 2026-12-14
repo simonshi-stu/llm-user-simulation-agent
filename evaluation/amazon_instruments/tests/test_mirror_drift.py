@@ -29,7 +29,9 @@ import pytest
 from amazon_eval_agent.contracts import simulation_run_v1 as contract
 from tests import helpers
 
-USER_SIM_REPO = Path(__file__).resolve().parents[2] / "llm-user-simulation-agent-dual"
+# Producer-side mirror lives at the root of the merged repository
+# (user_simulator_project/); it is not on main yet, so these checks skip.
+USER_SIM_REPO = Path(__file__).resolve().parents[3]
 MIRROR_FILE = USER_SIM_REPO / "user_simulator_project" / "simulation_run_v1.py"
 CANONICAL_FILE = Path(contract.__file__).resolve()
 
@@ -147,7 +149,7 @@ def _counterexamples() -> list[tuple[str, bytes]]:
 
 def test_shared_core_normalized_ast_matches_mirror() -> None:
     if not MIRROR_FILE.is_file():
-        pytest.skip("sibling user-simulation mirror not present")
+        pytest.skip("producer contract mirror (user_simulator_project) not present in this repo")
     canonical_dump, canonical_typing = _normalized_core(CANONICAL_FILE)
     mirror_dump, mirror_typing = _normalized_core(MIRROR_FILE)
     assert canonical_typing <= mirror_typing, (
@@ -160,7 +162,7 @@ def test_shared_core_normalized_ast_matches_mirror() -> None:
 
 def test_hostile_behaviour_matrix_matches_mirror(tmp_path) -> None:
     if not MIRROR_FILE.is_file():
-        pytest.skip("sibling user-simulation mirror not present")
+        pytest.skip("producer contract mirror (user_simulator_project) not present in this repo")
     cases = _counterexamples()
     local = []
     for _, payload in cases:

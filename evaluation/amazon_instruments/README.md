@@ -3,6 +3,8 @@
 
 **简体中文（默认）** · [English](#english)
 
+> **位置说明：**本目录原是独立仓库 `amazon-instruments-evaluation-agent`，现已带着 Git 历史并入 [LLM 用户模拟 Agent](../../README.md) 的 `evaluation/amazon_instruments/` 子目录。生成侧和本评测模块在 `main` 上还没有通过真实运行结果连起来，详见上层 README 第 5 节。
+
 这是用户模拟项目的**评测侧（项目 B）**。项目 A 负责生成 Amazon 乐器用户的预测评分和评论；这个项目负责检查预测到底好不好、错在哪里，以及现有证据能支持什么结论。
 
 它不是评论生成器，也不是第二个 Amazon 购物 Agent。
@@ -11,7 +13,7 @@
 
 这个项目建立在几个彼此独立的工作之上：
 
-- **项目 A：[LLM 用户模拟 Agent](https://github.com/simonshi-stu/llm-user-simulation-agent)。** 同一个研究项目的生成侧。A 产出模拟评分和评论，B 通过版本化结果契约进行独立评测。
+- **项目 A：[LLM 用户模拟 Agent](../../README.md)。** 同一个研究项目的生成侧。A 产出模拟评分和评论，B 通过版本化结果契约进行独立评测。
 - **[AgentSocietyChallenge](https://github.com/tsinghua-fib-lab/AgentSocietyChallenge)**（清华大学 FIB Lab，MIT License）。项目 A 使用其 PyPI 包作为模拟框架；这个评测仓库**没有**复制或导入该框架。框架作者没有审阅或背书本项目。
 - **Amazon Product Data（2014）Musical Instruments 5-core 评论**，由加州大学圣地亚哥分校 Julian McAuley 团队维护，数据入口在[这里](https://cseweb.ucsd.edu/~jmcauley/datasets/amazon/links.html)。本仓库不分发原始评论、目标标签或私有实验文件。“网上可以下载”不等于“可以自由再分发或商用”，使用前请核对原始数据页面和适用条款。
 - **GitHub Pages** 托管纯静态合成演示，不对外提供数据集或模型服务。
@@ -74,7 +76,7 @@ B 把数值、分母、覆盖率、限制整理成证据包
 - 严格的 `simulation_run.v1` 结果校验器和独立命令行入口。检查结构、资源上限、状态一致性、诊断不变量和敏感字段，同时不回显评论正文或文件路径。
 - GitHub Pages 在线合成 Demo：[打开演示](https://simonshi-stu.github.io/amazon-instruments-evaluation-agent/)。页面按“概要 → Visualization / 可视化 → 分析 → 总结”组织，总结会明确写真实模型准确率未测量以及后续改进。
 - 确定性的 Python 示例评分：MAE、RMSE、±1 星、偏差、覆盖率、共同任务比较；没有共同任务时拒绝比较。
-- 本轮验证：**100 项测试通过，3 项跳过**。跳过的是需要项目 A 新版契约镜像的跨仓检查，原件目前缺失。A 的公开 `main` 源码已恢复，但不能拿公开旧版冒充遗失的新版。
+- 并入上层仓库后的验证：**101 项测试通过，3 项跳过**（新增 1 项 MAE 方向文案测试）。跳过的是需要生成侧契约镜像 `user_simulator_project` 的检查；该镜像不在上层仓库 `main` 上，因此明确跳过，不算通过。
 
 **还没有完成**
 
@@ -110,7 +112,7 @@ python -m amazon_eval_agent validate --input "<结果文件绝对路径.json>" -
 
 ```powershell
 python -m pip install pytest==8.3.5
-python -m pytest -q -rs
+python -m pytest -q -rs   # 在本目录运行；在仓库根目录运行 pytest 也会包含本模块
 
 python -m amazon_eval_agent.demo --output _site
 python -m http.server 8193 --bind 127.0.0.1 --directory _site
@@ -120,11 +122,7 @@ python -m http.server 8193 --bind 127.0.0.1 --directory _site
 
 ### 部署自己的副本
 
-仓库里的 `.github/workflows/pages.yml` 会在 `main` 更新时运行测试、构建 `_site` 并部署到 GitHub Pages。Fork 之后的步骤：
-
-1. 把仓库推到 GitHub。
-2. 打开 **Settings → Pages**，把 Source 选成 **GitHub Actions**。
-3. 推送到 `main`，或者手动运行 **Synthetic evaluation demo** workflow。
+并入上层仓库后，原来的 Pages 部署 workflow 已移除；上面的在线 Demo 链接来自原独立仓库的最后一次部署。上层仓库的 CI 会运行本模块全部测试，并构建一次合成 Demo 作为冒烟检查，但不部署 Pages。需要自己部署时，把 `python -m amazon_eval_agent.demo --output _site` 生成的 `_site` 目录交给任意静态托管即可。
 
 不需要 API key、数据库或 LLM 接口。这是有意的：公开 Demo 证明评测链路，不是付费模型的成绩单。
 
@@ -135,7 +133,7 @@ python -m http.server 8193 --bind 127.0.0.1 --directory _site
 - [开发计划与评测边界](docs/DEVELOPMENT_PLAN.md)
 - [数据集与许可核对](docs/DATASETS.md)
 - [包内契约细节](amazon_eval_agent/README.md)
-- [项目 A：生成侧](https://github.com/simonshi-stu/llm-user-simulation-agent)
+- [项目 A：生成侧（上层仓库）](../../README.md)
 
 如果只记住一句话：**这个项目的价值不是做一张更漂亮的排行榜，而是让模拟用户 Agent 的说法可以被检查、被公平比较，并且在证据不足时诚实地说“不知道”。**
 
@@ -146,6 +144,8 @@ python -m http.server 8193 --bind 127.0.0.1 --directory _site
 
 **English** · [简体中文](#chinese)
 
+> **Location note:** this directory used to be the standalone repository `amazon-instruments-evaluation-agent`. It has been merged, with its Git history, into the [LLM User Simulation Agent](../../README.en.md) under `evaluation/amazon_instruments/`. The generation side and this evaluation module are not yet connected through real run results on `main`; see section 5 of the top-level README.
+
 This is the **evaluation side (Project B)** of a two-part user-simulation project. Project A generates predicted ratings and reviews for Amazon Musical Instruments users. This project checks whether those predictions are actually good, where they fail, and what the evidence can honestly support.
 
 It is not a review generator, and it is not a second Amazon shopping agent.
@@ -154,7 +154,7 @@ It is not a review generator, and it is not a second Amazon shopping agent.
 
 This project is built on the shoulders of several separate efforts:
 
-- **Project A — [LLM User Simulation Agent](https://github.com/simonshi-stu/llm-user-simulation-agent).** The generation side of the same research project. A produces simulated ratings and reviews; B evaluates them through a versioned result contract.
+- **Project A — [LLM User Simulation Agent](../../README.en.md).** The generation side of the same research project. A produces simulated ratings and reviews; B evaluates them through a versioned result contract.
 - **[AgentSocietyChallenge](https://github.com/tsinghua-fib-lab/AgentSocietyChallenge)** (FIB Lab, Tsinghua University, MIT License). Project A uses its PyPI package as the simulation framework. This evaluation repository does **not** vendor or import that framework. The upstream authors have not reviewed or endorsed this project.
 - **Amazon Product Data (2014), Musical Instruments 5-core reviews**, maintained by Julian McAuley's group at UC San Diego. The dataset page is [here](https://cseweb.ucsd.edu/~jmcauley/datasets/amazon/links.html). We do not redistribute the raw reviews, targets, or private run files. Public availability does not by itself settle redistribution or commercial-use rights; please check the source and any applicable terms before using the data.
 - **GitHub Pages** hosts the static synthetic demo. No dataset or model service is exposed there.
@@ -217,7 +217,7 @@ The online demo tells this story with three small synthetic scenarios:
 - A strict `simulation_run.v1` artifact validator with a standalone CLI. It checks shape, resource limits, status consistency, diagnostic invariants, and privacy-sensitive fields without echoing review text or paths.
 - A public synthetic demo on GitHub Pages: [open the demo](https://simonshi-stu.github.io/amazon-instruments-evaluation-agent/). It is organised as Overview → Visualization → Analysis → Summary; the summary states that real-model accuracy is not measured and lists concrete next improvements.
 - Deterministic Python demo scoring for MAE, RMSE, ±1-star accuracy, bias, coverage, and common-task comparison. The demo also refuses to compare when there are no common tasks.
-- Verified in this round: **100 tests passed, 3 skipped**. The skipped cross-repository checks require the original newer Project A contract mirror, which is not present. The public Project A `main` source has been restored, but it is not a substitute for that missing mirror.
+- Verified after the merge into the parent repository: **101 tests passed, 3 skipped** (one new test covers the MAE-direction wording). The skipped checks need the generation-side contract mirror `user_simulator_project`, which is not on the parent repository's `main`, so they skip explicitly rather than count as passing.
 
 **Not finished yet**
 
@@ -253,7 +253,7 @@ Exit code `0` means the artifact is contract-valid. It does **not** mean the pre
 
 ```powershell
 python -m pip install pytest==8.3.5
-python -m pytest -q -rs
+python -m pytest -q -rs   # from this directory; running pytest at the repo root also includes this module
 
 python -m amazon_eval_agent.demo --output _site
 python -m http.server 8193 --bind 127.0.0.1 --directory _site
@@ -263,11 +263,7 @@ Then open `http://127.0.0.1:8193/` and stop the server with `Ctrl+C`. The demo b
 
 ### Deploy your own copy
 
-The included workflow `.github/workflows/pages.yml` runs the tests, builds `_site`, and deploys it to GitHub Pages when `main` is updated. To use it in a fork:
-
-1. Push the repository to GitHub.
-2. Open **Settings → Pages** and choose **GitHub Actions** as the source.
-3. Push to `main`, or run the **Synthetic evaluation demo** workflow manually.
+After the merge into the parent repository, the old Pages deployment workflow was removed; the online demo link above comes from the standalone repository's last deployment. The parent repository's CI runs all of this module's tests and builds the synthetic demo once as a smoke check, but does not deploy Pages. To host your own copy, serve the `_site` directory produced by `python -m amazon_eval_agent.demo --output _site` with any static host.
 
 No API key, database, or LLM endpoint is needed. That is intentional: the public demo proves the evaluation chain, not a paid model's performance.
 
@@ -278,6 +274,6 @@ Real reviews, target labels, private run artifacts, prompts, and experiment resu
 - [Development plan and evaluation boundaries](docs/DEVELOPMENT_PLAN.md)
 - [Dataset and licensing notes](docs/DATASETS.md)
 - [Package-level contract details](amazon_eval_agent/README.md)
-- [Project A: the generation side](https://github.com/simonshi-stu/llm-user-simulation-agent)
+- [Project A: the generation side (parent repository)](../../README.en.md)
 
 If you only remember one thing: **the value of this project is not a prettier leaderboard; it is making a simulated-user agent's claims checkable, comparable, and honest about what it cannot prove.**

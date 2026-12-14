@@ -62,6 +62,19 @@ def test_demo_copy_has_overview_visualization_analysis_and_summary():
         assert all(item["title"] and item["text"] for item in report["analysis"])
 
 
+def test_mae_direction_follows_sign_of_delta():
+    from amazon_eval_agent.demo import _mae_direction
+
+    assert _mae_direction(-0.25) == "B 的 MAE 比 A 低 0.250。"
+    assert _mae_direction(0.25) == "B 的 MAE 比 A 高 0.250。"
+    assert "相同" in _mae_direction(0.0)
+    assert "无法计算" in _mae_direction(None)
+    balanced = build_report("balanced")
+    delta = balanced["comparison"]["mae_b_minus_a"]
+    expected = "低" if delta < 0 else ("高" if delta > 0 else "相同")
+    assert expected in balanced["summary"]["conclusion"]
+
+
 def test_repeatable_public_whitelist_build(tmp_path):
     assert build_report("balanced") == build_report("balanced")
     build_site(tmp_path)

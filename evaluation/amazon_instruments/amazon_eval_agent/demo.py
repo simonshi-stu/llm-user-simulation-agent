@@ -75,6 +75,17 @@ def _number(value: float | None) -> str:
     return "无法判断" if value is None else f"{value:.3f}"
 
 
+def _mae_direction(delta: float | None) -> str:
+    """Describe the paired MAE difference (B - A) according to its sign."""
+    if delta is None:
+        return "A/B 的 MAE 差值无法计算。"
+    if delta < 0:
+        return f"B 的 MAE 比 A 低 {abs(delta):.3f}。"
+    if delta > 0:
+        return f"B 的 MAE 比 A 高 {delta:.3f}。"
+    return "A 和 B 的 MAE 相同。"
+
+
 def _scenario_copy(scenario: str, schemes: list[dict], pair: dict) -> tuple[dict, list[dict], dict]:
     a = schemes[0]["success_only"]
     b = schemes[1]["success_only"]
@@ -90,8 +101,8 @@ def _scenario_copy(scenario: str, schemes: list[dict], pair: dict) -> tuple[dict
     }
     if scenario == "balanced":
         conclusion = (
-            f"在 {common_n} 个共同成功任务上，B 的 MAE 比 A 低 {abs(delta):.3f}。"
-            "但这只是 12 个合成任务，没有置信区间，不能宣称 B 整体更好或效果显著。"
+            f"在 {common_n} 个共同成功任务上，{_mae_direction(delta)}"
+            "但这只是 12 个合成任务，没有置信区间，不能宣称哪一方整体更好或效果显著。"
         )
     elif scenario == "survivor":
         conclusion = (
