@@ -24,7 +24,7 @@ from tests import helpers
 
 EXPECTED_SCHEMA_HASH = "70256fa957a3103e2892f3e3a22e67b23b2a85c1a9ac66c05b18a7418f0da85c"
 # Producer-side mirror lives at the root of the merged repository
-# (user_simulator_project/); it is not on main yet, so these checks skip.
+# (user_simulator_project/). If it is missing, these checks skip explicitly.
 USER_SIM_REPO = Path(__file__).resolve().parents[3]
 
 

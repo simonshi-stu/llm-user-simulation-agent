@@ -76,7 +76,7 @@ Concrete questions this setup can support:
 - The earlier partial DeepSeek run was stopped and is not a complete benchmark result; future full evaluation will not use DeepSeek.
 - Human review of style and rating-review consistency has not been performed.
 - Memory is in-run only; it does not survive a restart and has not shown a measured benefit.
-- The generation side and the evaluation sub-module ([`evaluation/amazon_instruments/`](evaluation/amazon_instruments/)) are not yet connected through real run results; see section 5.
+- "Generate → export → score" now runs end to end on `main` offline, with synthetic data and a fake model (see section 5). It has not been run with a real model.
 
 The short version: **source parsing and offline engineering checks have reproducible results; current-model full-quality evidence is still missing.**
 
@@ -97,27 +97,77 @@ The next path is:
 3. Run the batch evaluation with raw data, labels, prompts, model outputs, and per-record results kept only in Drive/Colab; publish only de-identified aggregate status.
 4. Send the result to Project B for independent scoring and diagnosis, then run same-task Memory pairing; do not report a benefit without denominators and coverage.
 
-## 5. The evaluation sub-module `evaluation/amazon_instruments/`
+## 5. Generate → export → score in one command
 
-The former standalone evaluation repository (Project B, `amazon-instruments-evaluation-agent`) has been merged, with its Git history, into [`evaluation/amazon_instruments/`](evaluation/amazon_instruments/). It keeps its own README. It is a stdlib-only Python package, `amazon_eval_agent`, and does not import this repository's generation code or the simulator framework.
+The former standalone evaluation repository (Project B, `amazon-instruments-evaluation-agent`) has been merged, with its Git history, into [`evaluation/amazon_instruments/`](evaluation/amazon_instruments/). It is a stdlib-only Python package, `amazon_eval_agent`, and does not import the generation code. The generation-side exporter `user_simulator_project/` (plus the `reliable_agent.py` and `p1_smoke.py` modules it needs) has been copied to `main` from the `dual-agent-projects` development branch. The two sides exchange data only through the `simulation_run.v1` result format.
 
-How the two parts relate, stated as they are today:
+```mermaid
+flowchart LR
+    F["Synthetic data<br/>p1_smoke fixture, split by date"] --> L["Held-out labels<br/>labels.jsonl"]
+    F --> G["Generation<br/>reliable_agent + fake model"]
+    G --> E["Export<br/>user_simulator_project<br/>simulation_run.v1.json"]
+    F --> B["Baseline<br/>user history mean<br/>predictions.jsonl"]
+    E --> S["Scoring (separate process)<br/>python -m amazon_eval_agent score"]
+    B --> S
+    L --> S
+    Q["Real model predictions<br/>model-predictions.jsonl"] -.-> S
+    S --> T["Score table + score.json"]
+```
 
-- **Intended split:** the generation side (repository root) produces simulated ratings and reviews; the evaluation sub-module checks result files, computes error/coverage/failure metrics, and refuses to conclude when evidence is missing. The only interface is the versioned result contract `simulation_run.v1`.
-- **What the sub-module does now:** strict validation of `simulation_run.v1` artifacts (the `validate` command) and a synthetic demo that exercises the scoring rules (MAE, RMSE, within-one-star, coverage, common-task comparison) on hand-written data.
-- **What is not wired up:** `main` does **not** contain the generation-side exporter for `simulation_run.v1` (the `user_simulator_project` exporter only exists on a development branch), and the sub-module's scoring does not yet read real run results. So the "generate → export → score" pipeline is **not connected on `main`**; the two parts are tested independently.
-- **Contract drift checks:** the sub-module includes mirror tests that compare its contract with the generation-side mirror. When that mirror is absent (as on `main`), those 3 tests skip explicitly instead of passing silently.
-
-From the repository root:
+From the repository root (no network, no API key):
 
 ```powershell
-python -m pytest -q          # runs both tests/ and evaluation/amazon_instruments/tests
+python -m scripts.pipeline_demo
+```
+
+It writes the dataset, labels, `simulation_run.v1.json`, baseline predictions and scores under the gitignored `runs/pipeline_demo-<UTC time>/` and prints the score table. Current output:
+
+```text
+dataset: 6 tasks from the committed synthetic fixture, split by date (test=1, train=4, validation=1)
+generation: simulation_run.v1 exported (source_kind=fake_on_synthetic, records=6, success=5, degraded=0, refused=1, failed=0)
+evaluation (python -m amazon_eval_agent score):
+| system | labels | rated | coverage | MAE | RMSE | exact acc | within 1 | bias | review non-empty |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| fake_model | 6 | 5 | 83% | 1.000 | 1.183 | 20% | 80% | 0.600 | 83% |
+| user_history_mean | 6 | 6 | 100% | 0.917 | 1.116 | 33% | 67% | 0.306 | 0% |
+
+Paired on the 5 examples every system rated:
+- fake_model: MAE 1.000, RMSE 1.183, exact acc 20%
+- user_history_mean: MAE 1.000, RMSE 1.202, exact acc 20%
+```
+
+These numbers only show that the pipeline is wired up. The fake model always answers 4 stars and there are only 6 tasks, so they say **nothing** about any model's quality.
+
+Scoring rules:
+
+- A `simulation_run.v1` file is strictly validated first; an invalid file is not scored. Records carry no example id, so each record is matched to a label by `task_index`, and the label's `context_sha256` must equal the record's exactly. A mismatch, duplicate or unlabeled record stops scoring.
+- Prediction files (JSONL) are matched by exact `example_id`; unknown or duplicate ids stop scoring.
+- MAE, RMSE, bias, exact accuracy (rating rounded half up equals the true stars) and within-one-star accuracy use only the examples that got a rating, so read them together with coverage. Refused, failed or missing examples never count as zero error.
+- On the review side, only the share of non-empty reviews is reported. It says text exists, not that it is good. No text-similarity or quality metric is computed.
+- When several systems are scored together, the report also gives paired results on the examples every system rated.
+
+The mirror tests in `evaluation/amazon_instruments/tests` now actually run: they compare the evaluation-side contract with `user_simulator_project/simulation_run_v1.py` and pin the format checksum (`schema_hash`).
+
+### Where a real model plugs in
+
+The Qwen3-4B pilot runs on a Colab A100 with a separate, private pilot tool and produces `model-predictions.jsonl` and `model-score.json`. Each prediction line is `{"example_id": ..., "prediction": {"status": ..., "stars": ..., "review": ...}}` and can go straight into the same scorer:
+
+```powershell
+cd evaluation/amazon_instruments
+python -m amazon_eval_agent score --labels <held-out-labels.jsonl> --input qwen3_4b=<model-predictions.jsonl> --input history_mean=<baseline-predictions.jsonl>
+```
+
+Each label line needs at least `example_id` and integer `stars`. The predictions are not converted into `simulation_run.v1`: v1 success records require evidence refs, a context hash, a user group and call diagnostics that the pilot tool does not produce, and `model_source` only allows the offline fake. Converting would mean inventing fields, so the scorer reads the prediction file directly. There are **no** public 4B results yet, and this repository contains no 4B scores.
+
+### Evaluation sub-module only
+
+```powershell
 cd evaluation/amazon_instruments
 python -m amazon_eval_agent validate --check
 python -m amazon_eval_agent.demo --output _site
 ```
 
-CI runs all tests plus a smoke check of `validate --check` and the synthetic demo build.
+CI runs all tests, the end-to-end command `python -m scripts.pipeline_demo`, and the sub-module's `validate --check` and synthetic demo build.
 
 ## 6. How to use it
 
@@ -144,22 +194,20 @@ python amazon_full_evaluation.py --raw-root "<Drive/Colab raw-root>" --dry-run
 
 There is no public full-model command yet; it awaits the private current-model batch interface and approved configuration.
 
-### Run the local result-contract preview
-
-These commands belong to the wider local development workspace, not the current public `main`:
+### Run the exporter on its own
 
 ```powershell
 python -m user_simulator_project --dry-run
-python -m user_simulator_project --synthetic --max-tasks 3 --output-dir results/stage1_demo
+python -m user_simulator_project --synthetic --max-tasks 3 --output-dir runs/stage1_demo
 ```
 
-The output directory must be new and inside the repository's ignored `results/` or `Dataset/` tree. The exporter writes a temporary part file, validates it, and publishes it without overwriting an existing artifact. When the local tree is available, validate the result from the evaluation sub-module directory `evaluation/amazon_instruments/`:
+The output directory must be new and inside the repository's ignored `runs/`, `results/` or `Dataset/` tree. The exporter writes a temporary part file, validates it, and publishes it without overwriting an existing artifact. Then validate it from `evaluation/amazon_instruments/`:
 
 ```powershell
 python -m amazon_eval_agent validate --input "<absolute-path>/simulation_run.v1.json" --json
 ```
 
-Exit code `0` only means the artifact matches the contract. It does not mean the predictions are good.
+Exit code `0` only means the artifact matches the contract, not that the predictions are good; use the `score` command above for scores.
 
 ### Run a demo
 

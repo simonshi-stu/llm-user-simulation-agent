@@ -3,7 +3,7 @@
 
 **简体中文（默认）** · [English](#english)
 
-> **位置说明：**本目录原是独立仓库 `amazon-instruments-evaluation-agent`，现已带着 Git 历史并入 [LLM 用户模拟 Agent](../../README.md) 的 `evaluation/amazon_instruments/` 子目录。生成侧和本评测模块在 `main` 上还没有通过真实运行结果连起来，详见上层 README 第 5 节。
+> **位置说明：**本目录原是独立仓库 `amazon-instruments-evaluation-agent`，现已带着 Git 历史并入 [LLM 用户模拟 Agent](../../README.md) 的 `evaluation/amazon_instruments/` 子目录。生成侧导出器 `user_simulator_project` 也已在 `main` 上；`python -m scripts.pipeline_demo`（在上层仓库根目录运行）会离线跑通“生成 → 导出 `simulation_run.v1` → 本模块 `score` 评分”，详见上层 README 第 5 节。
 
 这是用户模拟项目的**评测侧（项目 B）**。项目 A 负责生成 Amazon 乐器用户的预测评分和评论；这个项目负责检查预测到底好不好、错在哪里，以及现有证据能支持什么结论。
 
@@ -76,11 +76,12 @@ B 把数值、分母、覆盖率、限制整理成证据包
 - 严格的 `simulation_run.v1` 结果校验器和独立命令行入口。检查结构、资源上限、状态一致性、诊断不变量和敏感字段，同时不回显评论正文或文件路径。
 - GitHub Pages 在线合成 Demo：[打开演示](https://simonshi-stu.github.io/amazon-instruments-evaluation-agent/)。页面按“概要 → Visualization / 可视化 → 分析 → 总结”组织，总结会明确写真实模型准确率未测量以及后续改进。
 - 确定性的 Python 示例评分：MAE、RMSE、±1 星、偏差、覆盖率、共同任务比较；没有共同任务时拒绝比较。
-- 并入上层仓库后的验证：**101 项测试通过，3 项跳过**（新增 1 项 MAE 方向文案测试）。跳过的是需要生成侧契约镜像 `user_simulator_project` 的检查；该镜像不在上层仓库 `main` 上，因此明确跳过，不算通过。
+- `score` 命令：读取真实的 `simulation_run.v1` 运行目录或预测 JSONL，按 ID 精确对齐留出标签，计算覆盖率、MAE、RMSE、完全命中率、±1 星、偏差和评论非空比例，并给出共同样本上的配对比较。
+- 并入上层仓库并接通导出器后的验证：本模块 **114 项测试全部通过，0 项跳过**。原来跳过的 3 项契约镜像检查现在实际运行并通过。
 
 **还没有完成**
 
-- 生产评测管线还没有接真实运行结果。现在的评分和比较在合成 Demo 里。
+- 评分链路目前只用合成数据和 fake 模型跑过；还没有用真实模型的运行结果跑过。
 - 模型解释层、结论与证据校验、不确定性区间、人工批准导出都还在后续阶段。
 - 本轮没有跑真实 LLM，没有人工风格评审，没有验证 Memory 收益，也没有新用户留出集成绩。
 - Demo 里的图证明的是评测逻辑，不是模型质量。页面会明确写这一点，不宣称真实准确率。
@@ -144,7 +145,7 @@ python -m http.server 8193 --bind 127.0.0.1 --directory _site
 
 **English** · [简体中文](#chinese)
 
-> **Location note:** this directory used to be the standalone repository `amazon-instruments-evaluation-agent`. It has been merged, with its Git history, into the [LLM User Simulation Agent](../../README.en.md) under `evaluation/amazon_instruments/`. The generation side and this evaluation module are not yet connected through real run results on `main`; see section 5 of the top-level README.
+> **Location note:** this directory used to be the standalone repository `amazon-instruments-evaluation-agent`. It has been merged, with its Git history, into the [LLM User Simulation Agent](../../README.en.md) under `evaluation/amazon_instruments/`. The generation-side exporter `user_simulator_project` is on `main` too; `python -m scripts.pipeline_demo` (run from the parent repository root) runs "generate → export `simulation_run.v1` → score with this module" offline. See section 5 of the top-level README.
 
 This is the **evaluation side (Project B)** of a two-part user-simulation project. Project A generates predicted ratings and reviews for Amazon Musical Instruments users. This project checks whether those predictions are actually good, where they fail, and what the evidence can honestly support.
 
@@ -217,11 +218,12 @@ The online demo tells this story with three small synthetic scenarios:
 - A strict `simulation_run.v1` artifact validator with a standalone CLI. It checks shape, resource limits, status consistency, diagnostic invariants, and privacy-sensitive fields without echoing review text or paths.
 - A public synthetic demo on GitHub Pages: [open the demo](https://simonshi-stu.github.io/amazon-instruments-evaluation-agent/). It is organised as Overview → Visualization → Analysis → Summary; the summary states that real-model accuracy is not measured and lists concrete next improvements.
 - Deterministic Python demo scoring for MAE, RMSE, ±1-star accuracy, bias, coverage, and common-task comparison. The demo also refuses to compare when there are no common tasks.
-- Verified after the merge into the parent repository: **101 tests passed, 3 skipped** (one new test covers the MAE-direction wording). The skipped checks need the generation-side contract mirror `user_simulator_project`, which is not on the parent repository's `main`, so they skip explicitly rather than count as passing.
+- `score` command: reads a real `simulation_run.v1` run directory or a predictions JSONL file, aligns it to held-out labels by exact id, and reports coverage, MAE, RMSE, exact accuracy, within-one-star, bias and the non-empty review rate, plus a paired comparison on common examples.
+- Verified after the merge and the exporter move: **114 tests in this module pass, 0 skipped**. The 3 contract-mirror checks that used to skip now run and pass.
 
 **Not finished yet**
 
-- The production metric pipeline has not been wired to real run artifacts. The current scoring and comparison live in the synthetic demo.
+- The scoring path has only been run on synthetic data with a fake model, not on real model runs.
 - The explanation layer, claim-to-evidence validator, uncertainty intervals, and human-approved export are still later stages.
 - No real LLM experiment, human style review, memory effect measurement, or new-user holdout result has been produced in this round.
 - The demo's charts are evidence of the evaluation logic, not evidence of model quality. The page says this explicitly and makes no real-accuracy claim.

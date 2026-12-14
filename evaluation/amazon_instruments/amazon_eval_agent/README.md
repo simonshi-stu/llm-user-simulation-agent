@@ -1,8 +1,24 @@
 # amazon_eval_agent（阶段 1：结果 artifact 校验与安全诊断）
 
 本包是评测诊断项目（B）的阶段 1 独立入口：只做**结果契约校验与安全诊断**，
-不生成用户评论、不审核商品事实、不计算准确率。完整评测编排、指标、LLM 解释与
-人工确认导出属于后续阶段；当前不要把本工具称为"完整评测 Agent"。
+不生成用户评论、不审核商品事实。`validate` 不计算任何指标；评分由单独的
+`score` 子命令完成（见下文）。LLM 解释与人工确认导出属于后续阶段；当前不要把
+本工具称为"完整评测 Agent"。
+
+## 评分（`score`）
+
+```powershell
+py -m amazon_eval_agent score --labels <labels.jsonl> --input model=<运行目录或 simulation_run.v1.json> --input baseline=<predictions.jsonl>
+```
+
+- 标签每行：`example_id`、整数 `stars`；对 `simulation_run.v1` 评分时还需要
+  `task_index` 和 `context_sha256`（按 `task_index` 对齐，`context_sha256`
+  必须完全一致）；
+- 预测 JSONL 每行：`{"example_id", "prediction": {"status", "stars", "review"}}`
+  或扁平的 `{"example_id", "status", "stars", "review"}`，按 `example_id` 精确对齐；
+- 指标：覆盖率、MAE、RMSE、偏差、完全命中率、±1 星（只在有评分的样本上算）、
+  评论非空比例，以及多个输入在共同样本上的配对 MAE/RMSE；
+- 不合格的 artifact、未知/重复 ID、上下文哈希不一致都会直接失败（退出码 2）。
 
 ## 独立运行（不需要 A 目录、数据或凭证）
 
@@ -35,8 +51,8 @@ py -m amazon_eval_agent validate --input <artifact.json> --output results\report
   语义、memory 漏斗、引用唯一），不代表外部模型调用或指纹真实；
 - `real_measurement_status=not_verified_or_not_run`：即使声明
   `real_model_declared`，也不代表真实模型实测已完成；
-- `accuracy_claim=none`、`scoring_available=false`：本阶段不计算 RMSE/MAE 等任何
-  猜测指标；契约无效立即失败关闭，不会隐式进入打分。
+- `accuracy_claim=none`、`scoring_available=false`：`validate` 本身不计算 RMSE/MAE
+  等任何指标；契约无效立即失败关闭，不会隐式进入打分（打分用 `score`）。
 
 ## 契约摘要（SimulationRunV1，canonical）
 
@@ -70,19 +86,21 @@ py -m amazon_eval_agent validate --input <artifact.json> --output results\report
 
 ```text
 A: user_simulator_project（离线，fake callable）
-   --synthetic / --prepared-dir（全门禁） -> results/simulation_run.v1.json
+   --synthetic / --prepared-dir（全门禁） -> runs/ 或 results/ 下的 simulation_run.v1.json
        (source.kind = fake_on_synthetic / fake_on_real_context)
          -> B: py -m amazon_eval_agent validate --input <该文件>
               -> 安全诊断：artifact_validated / 四态计数 / declared 来源 /
                  real_measurement_status=not_verified_or_not_run
                  （不计算指标；不声称真实成绩）
+         -> B: py -m amazon_eval_agent score --labels <标签> --input model=<该目录>
+              -> 覆盖率 / MAE / RMSE / 命中率 / 配对比较
 ```
 
 ## 来源与版本
 
 - canonical 契约：`amazon_eval_agent/contracts/simulation_run_v1.py`；
   A 侧镜像 `user_simulator_project/simulation_run_v1.py`，双方 `schema_hash()`
-  由跨仓库测试钉住一致；
+  由 `tests/test_mirror_drift.py` 和 `tests/test_contract_strictness.py` 钉住一致；
 - B 生产代码不 import A、不依赖 A 目录；测试中的跨仓库 subprocess 校验仅用于
   本地两仓库一致性验证；
 - 已实现（阶段 1）：严格契约 reader + 独立 validate CLI + 测试（字节/深度/重复键

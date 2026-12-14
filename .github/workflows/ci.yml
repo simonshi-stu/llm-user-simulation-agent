@@ -24,6 +24,9 @@ jobs:
       - name: Offline tests (no API key, no simulator framework)
         run: python -m pytest -q -rs
 
+      - name: End-to-end pipeline (synthetic data, fake model, no network)
+        run: python -m scripts.pipeline_demo --output-dir runs/ci
+
       - name: No-network smoke check
         run: python comprehensive_evaluation.py --dry-run
 

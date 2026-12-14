@@ -1,6 +1,6 @@
-"""Command line interface: ``python -m amazon_eval_agent validate ...``.
+"""Command line interface: ``python -m amazon_eval_agent validate|score ...``.
 
-Stage 1 exposes exactly one subcommand:
+``validate`` subcommand:
 
 - ``validate --input PATH``: validate a ``simulation_run.v1`` artifact file;
 - ``validate --check``: validate the built-in handwritten synthetic sample in
@@ -12,7 +12,14 @@ Exit codes: 0 = artifact contract valid (records may still contain
 degraded/refused/failed outcomes, which are reported separately), 2 = invalid
 artifact / usage / I/O error, printed as a stable safe code with no traceback.
 ``--output`` writes the safe diagnostic report and refuses to overwrite an
-existing file. No scoring is available or triggered at this stage.
+existing file. ``validate`` never scores.
+
+``score --labels LABELS.jsonl --input NAME=PATH [--input NAME=PATH ...]``
+scores one or more inputs against held-out labels (see
+:mod:`amazon_eval_agent.scoring`). ``PATH`` is a ``simulation_run.v1`` artifact
+(file or run directory) or a predictions JSONL file. It prints a Markdown
+table (or the JSON report with ``--json``); ``--output`` writes the JSON report
+to a new file. Exit code 2 on any alignment, contract or I/O error.
 """
 
 from __future__ import annotations
@@ -24,6 +31,13 @@ from pathlib import Path
 from typing import Any, Mapping
 
 from .samples import synthetic_sample_payload
+from .scoring import (
+    ScoringError,
+    format_table,
+    load_input,
+    load_labels,
+    score_inputs,
+)
 from .validate import (
     STAGE_NAME,
     TOOL_NAME,
@@ -48,7 +62,7 @@ _DRY_RUN_LINES = (
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog=TOOL_NAME,
-        description="Standalone simulation-result artifact validation (stage 1).",
+        description="Validate simulation_run.v1 artifacts and score runs against held-out labels.",
     )
     subparsers = parser.add_subparsers(dest="command", required=True)
     validate = subparsers.add_parser(
@@ -83,7 +97,44 @@ def build_parser() -> argparse.ArgumentParser:
         help="Write the safe diagnostic report to a new file; refuses to "
         "overwrite.",
     )
+    score = subparsers.add_parser(
+        "score",
+        help="Score simulation_run.v1 runs or prediction files against labels.",
+    )
+    score.add_argument("--labels", required=True, metavar="PATH")
+    score.add_argument(
+        "--input",
+        required=True,
+        action="append",
+        metavar="NAME=PATH",
+        help="simulation_run.v1 file/run directory or predictions JSONL; "
+        "repeat to score several systems on the same labels.",
+    )
+    score.add_argument("--json", action="store_true")
+    score.add_argument("--output", metavar="PATH")
     return parser
+
+
+def _run_score(args: argparse.Namespace) -> int:
+    try:
+        labels = load_labels(args.labels)
+        inputs = []
+        for spec in args.input:
+            name, sep, path = spec.partition("=")
+            if not sep or not name or not path:
+                raise ScoringError("input_spec_invalid")
+            inputs.append(load_input(path, labels, name))
+        report = score_inputs(inputs, labels)
+    except ScoringError as exc:
+        print(f"{TOOL_NAME} score failed: {exc.code}", file=sys.stderr)
+        return 2
+    if args.json:
+        print(json.dumps(report, ensure_ascii=False, sort_keys=True))
+    else:
+        print(format_table(report))
+    if args.output:
+        _write_report_output(report, args.output)
+    return 0
 
 
 def _print_human(report: Mapping[str, Any]) -> None:
@@ -127,6 +178,8 @@ def _write_report_output(report: Mapping[str, Any], target: str) -> None:
 
 
 def _run(args: argparse.Namespace) -> int:
+    if args.command == "score":
+        return _run_score(args)
     if args.command != "validate":
         return 2
     if args.dry_run:
@@ -156,8 +209,8 @@ def main(argv: list[str] | None = None) -> int:
     try:
         return _run(args)
     except ValidationError as exc:
-        print(f"{TOOL_NAME} validate failed: {exc.code}", file=sys.stderr)
+        print(f"{TOOL_NAME} {args.command} failed: {exc.code}", file=sys.stderr)
         return 2
     except Exception:  # noqa: BLE001 - safe category only, no traceback
-        print(f"{TOOL_NAME} validate failed: internal_error", file=sys.stderr)
+        print(f"{TOOL_NAME} {args.command} failed: internal_error", file=sys.stderr)
         return 2

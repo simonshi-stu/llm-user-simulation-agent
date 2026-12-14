@@ -8,11 +8,13 @@ contract (``SimulationRunV1``) and a standalone validation CLI:
     py -m amazon_eval_agent validate --check
     py -m amazon_eval_agent validate --dry-run
 
-Scope honesty: stage 1 performs artifact shape/safety validation only. It
-computes no accuracy metric, calls no model, and never turns a declared source
-metadata field into evidence that a real model ran. Full evaluation
-orchestration, metrics, LLM explanation and human-confirmed export are later
-stages.
+    py -m amazon_eval_agent score --labels <labels.jsonl> --input NAME=<run>
+
+Scope honesty: ``validate`` checks artifact shape/safety only and computes no
+metric. ``score`` computes rating error/coverage metrics against held-out
+labels (see :mod:`amazon_eval_agent.scoring`). Neither calls a model, and
+neither turns a declared source metadata field into evidence that a real
+model ran. LLM explanation and human-confirmed export are later stages.
 """
 
 __version__ = "0.1.0"

@@ -1,9 +1,9 @@
 """Canonical ``SimulationRunV1`` result contract (contract version 1).
 
 This is the canonical, stdlib-only definition of the versioned
-simulation-result artifact shared between the user-simulation project
-(producer) and this evaluation project (strict reader). The user-simulation
-repository carries a **mirrored copy** of this file
+simulation-result artifact shared between the user-simulation side
+(producer) and this evaluation module (strict reader). The repository root
+carries a **mirrored copy** of this file
 (``user_simulator_project/simulation_run_v1.py``) whose ``schema_hash()`` must
 stay identical; see the ``CANONICAL_*`` constants below and the mirror note in
 that copy. Production code here must never import the producer application.
@@ -70,8 +70,8 @@ from typing import Any, Mapping
 
 SCHEMA_VERSION = "simulation_run.v1"
 CONTRACT_VERSION = 1
-CANONICAL_REPO = "https://github.com/simonshi-stu/amazon-instruments-evaluation-agent"
-CANONICAL_PATH = "amazon_eval_agent/contracts/simulation_run_v1.py"
+CANONICAL_REPO = "https://github.com/simonshi-stu/llm-user-simulation-agent"
+CANONICAL_PATH = "evaluation/amazon_instruments/amazon_eval_agent/contracts/simulation_run_v1.py"
 
 # Resource gates and bounded fields (fixed for contract version 1).
 MAX_ARTIFACT_BYTES = 1024 * 1024

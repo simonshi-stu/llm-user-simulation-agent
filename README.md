@@ -76,7 +76,7 @@ LLM 初稿 -> 校验 -> 必要时最多修复一次
 - 之前的 DeepSeek 部分运行已停止，不能当作完整评测结果；后续全量评测不使用 DeepSeek。
 - 没有做真人风格评审，也没有评“评分和评论是否一致”。
 - Memory 只在单次运行内有效，重启就没了，也没有测出收益。
-- 生成侧和评测子模块（[`evaluation/amazon_instruments/`](evaluation/amazon_instruments/)）还没有通过真实运行结果连起来，见第 5 节。
+- “生成 → 导出 → 评分”已经在 `main` 上用合成数据和 fake 模型离线跑通（见第 5 节），但还没有用真实模型跑过这条链路。
 
 一句话：**源解析和离线工程检查已有可复核结果；当前模型的全量质量仍没有证据。**
 
@@ -105,27 +105,77 @@ A 侧是经过审查的源码快照；B 侧 `main` 分支的 Git 历史已整体
 3. 批量评测：仅在 Drive/Colab 保存 raw、标签、Prompt、模型输出和逐记录结果；只向公开仓库发布去标识的汇总状态。
 4. 独立交给项目 B 评分和诊断，再做有/无 Memory 的同任务配对；没有分母和覆盖率时不报告收益。
 
-## 5. 评测子模块 `evaluation/amazon_instruments/`
+## 5. 生成 → 导出 → 评分：一条命令跑通
 
-原来独立的评测仓库（项目 B，`amazon-instruments-evaluation-agent`）已带着 Git 历史并入本仓库的 [`evaluation/amazon_instruments/`](evaluation/amazon_instruments/) 目录，并保留自己的 README。它是只用标准库的 Python 包 `amazon_eval_agent`，不导入本仓库的生成代码，也不依赖模拟框架。
+原来独立的评测仓库（项目 B，`amazon-instruments-evaluation-agent`）已带着 Git 历史并入 [`evaluation/amazon_instruments/`](evaluation/amazon_instruments/)。它是只用标准库的 Python 包 `amazon_eval_agent`，不导入生成侧代码。生成侧的导出器 `user_simulator_project/`（以及它依赖的 `reliable_agent.py`、`p1_smoke.py`）已从开发分支 `dual-agent-projects` 复制到 `main`。两边只通过结果格式 `simulation_run.v1` 交换数据。
 
-两边的关系，按目前实际情况说：
+```mermaid
+flowchart LR
+    F["合成数据<br/>p1_smoke 固定样例，按日期切分"] --> L["留出标签<br/>labels.jsonl"]
+    F --> G["生成<br/>reliable_agent + fake 模型"]
+    G --> E["导出<br/>user_simulator_project<br/>simulation_run.v1.json"]
+    F --> B["基线<br/>用户历史平均分<br/>predictions.jsonl"]
+    E --> S["评分（独立进程）<br/>python -m amazon_eval_agent score"]
+    B --> S
+    L --> S
+    Q["真实模型预测<br/>model-predictions.jsonl"] -.-> S
+    S --> T["分数表 + score.json"]
+```
 
-- **设计上的分工：**生成侧（本仓库根目录）负责模拟评分和评论；评测子模块负责检查结果文件、计算误差/覆盖/失败，并在证据不足时拒绝下结论。两边只通过版本化结果契约 `simulation_run.v1` 交换数据。
-- **评测子模块现在能做的：**严格校验 `simulation_run.v1` 结果文件（`validate` 命令），以及用手写合成数据构建评测口径 Demo（MAE、RMSE、±1 星、覆盖率、共同任务比较）。
-- **还没有接通的：**本仓库 `main` 上**没有**导出 `simulation_run.v1` 的生成侧代码（导出器 `user_simulator_project` 只在开发分支上），评测子模块的评分也还没有读取真实运行结果。也就是说，“生成 → 导出 → 评测打分”这条流水线目前**没有在 `main` 上连起来**，两部分各自独立测试。
-- **契约一致性检查：**子模块里有镜像对比测试，会把评测侧契约和生成侧镜像逐项比对；生成侧镜像不在 `main` 上时这 3 项测试会明确跳过，而不是假装通过。
-
-在仓库根目录运行：
+在仓库根目录运行（不联网，不需要 API key）：
 
 ```powershell
-python -m pytest -q          # 同时跑根目录 tests/ 和 evaluation/amazon_instruments/tests
+python -m scripts.pipeline_demo
+```
+
+它会在被 git 忽略的 `runs/pipeline_demo-<UTC 时间>/` 下写出数据、标签、`simulation_run.v1.json`、基线预测和评分结果，并打印分数表。当前输出：
+
+```text
+dataset: 6 tasks from the committed synthetic fixture, split by date (test=1, train=4, validation=1)
+generation: simulation_run.v1 exported (source_kind=fake_on_synthetic, records=6, success=5, degraded=0, refused=1, failed=0)
+evaluation (python -m amazon_eval_agent score):
+| system | labels | rated | coverage | MAE | RMSE | exact acc | within 1 | bias | review non-empty |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| fake_model | 6 | 5 | 83% | 1.000 | 1.183 | 20% | 80% | 0.600 | 83% |
+| user_history_mean | 6 | 6 | 100% | 0.917 | 1.116 | 33% | 67% | 0.306 | 0% |
+
+Paired on the 5 examples every system rated:
+- fake_model: MAE 1.000, RMSE 1.183, exact acc 20%
+- user_history_mean: MAE 1.000, RMSE 1.202, exact acc 20%
+```
+
+这些数字只说明链路接通了：fake 模型永远回答 4 星，6 个任务也太少，**不能**说明任何模型的效果。
+
+评分规则：
+
+- `simulation_run.v1` 先经过严格校验，不合格的文件不评分。记录里没有样本 ID，所以按 `task_index` 对齐标签，并要求标签里的 `context_sha256` 与记录完全一致；对不上、重复或多出来的记录都会直接报错。
+- 预测文件（JSONL）按 `example_id` 精确对齐；未知 ID 或重复 ID 直接报错。
+- MAE、RMSE、偏差、完全命中率（四舍五入后等于真实星级）和 ±1 星命中率只在“有评分”的样本上算，所以一定要和覆盖率一起看。拒绝、失败或缺失的样本不会被当成 0 误差。
+- 评论侧只报告“评论非空比例”，它只说明有文字，不说明写得好。这里没有文本相似度或质量指标。
+- 同时评多个系统时，额外给出“所有系统都有评分的共同样本”上的配对结果。
+
+`evaluation/amazon_instruments/tests` 里的镜像对比测试现在会实际运行：它们逐项比对评测侧契约和 `user_simulator_project/simulation_run_v1.py`，并钉住格式校验和（`schema_hash`）。
+
+### 真实模型从哪里接入
+
+Qwen3-4B 试验在 Colab A100 上用另一个私有的试验工具运行，产出 `model-predictions.jsonl` 和 `model-score.json`。预测文件每行是 `{"example_id": ..., "prediction": {"status": ..., "stars": ..., "review": ...}}`，可以直接交给同一个评分器：
+
+```powershell
+cd evaluation/amazon_instruments
+python -m amazon_eval_agent score --labels <留出标签.jsonl> --input qwen3_4b=<model-predictions.jsonl> --input history_mean=<baseline-predictions.jsonl>
+```
+
+标签文件每行至少要有 `example_id` 和整数 `stars`。这次没有把预测文件转换成 `simulation_run.v1`：v1 的成功记录要求证据引用、上下文哈希、用户分组和调用诊断，而 4B 试验工具不产出这些字段；`model_source` 也只允许离线 fake。硬转换就得编造字段，所以评分器直接读预测文件。目前**没有**公开的 4B 运行结果，本仓库不包含任何 4B 分数。
+
+### 只跑评测子模块
+
+```powershell
 cd evaluation/amazon_instruments
 python -m amazon_eval_agent validate --check
 python -m amazon_eval_agent.demo --output _site
 ```
 
-CI 会跑全部测试，并对评测子模块做 `validate --check` 和合成 Demo 构建的冒烟检查。
+CI 会跑全部测试、端到端命令 `python -m scripts.pipeline_demo`，以及评测子模块的 `validate --check` 和合成 Demo 构建。
 
 ## 6. 怎么使用？
 
@@ -152,22 +202,20 @@ python amazon_full_evaluation.py --raw-root "<Drive/Colab raw-root>" --dry-run
 
 完整模型运行暂不提供公开命令，等待当前模型的私有批量接口和批准配置。
 
-### 运行本地的结果契约预览
-
-下面的命令属于更宽的本地开发 workspace，不属于当前公开 `main`：
+### 单独运行导出器
 
 ```powershell
 python -m user_simulator_project --dry-run
-python -m user_simulator_project --synthetic --max-tasks 3 --output-dir results/stage1_demo
+python -m user_simulator_project --synthetic --max-tasks 3 --output-dir runs/stage1_demo
 ```
 
-输出目录必须是全新的，并且位于仓库里被忽略的 `results/` 或 `Dataset/` 目录下。导出器会先写临时文件、校验，再以不覆盖的方式发布；已有文件不会被替换。本地目录可用时，在评测子模块 `evaluation/amazon_instruments/` 目录下验证：
+输出目录必须是全新的，并且位于仓库里被忽略的 `runs/`、`results/` 或 `Dataset/` 目录下。导出器会先写临时文件、校验，再以不覆盖的方式发布；已有文件不会被替换。然后在 `evaluation/amazon_instruments/` 目录下校验：
 
 ```powershell
 python -m amazon_eval_agent validate --input "<绝对路径>/simulation_run.v1.json" --json
 ```
 
-退出码 `0` 只表示结果文件符合契约，不代表预测准确。
+退出码 `0` 只表示结果文件符合契约，不代表预测准确；打分用上面的 `score` 命令。
 
 ### 运行 Demo
 

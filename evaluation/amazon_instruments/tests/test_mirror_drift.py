@@ -30,7 +30,7 @@ from amazon_eval_agent.contracts import simulation_run_v1 as contract
 from tests import helpers
 
 # Producer-side mirror lives at the root of the merged repository
-# (user_simulator_project/); it is not on main yet, so these checks skip.
+# (user_simulator_project/). If it is missing, these checks skip explicitly.
 USER_SIM_REPO = Path(__file__).resolve().parents[3]
 MIRROR_FILE = USER_SIM_REPO / "user_simulator_project" / "simulation_run_v1.py"
 CANONICAL_FILE = Path(contract.__file__).resolve()
