@@ -5,10 +5,9 @@ errors), the repository-anchored output gate (never guessed from the process
 working directory), the part/write/publish semantics (no overwrite, no
 half-written final file), the exported artifact (strict contract round-trip,
 pseudonym pairing labels, resource-bounded diagnostics, forbidden
-groundtruth/prompt/key fields) and the authorized cross-repo check that the
-evaluation project validates the exported artifact through its standalone CLI.
-Cross-repo tests skip when the sibling repository is absent; production code
-never imports it.
+groundtruth/prompt/key fields) and the check that the evaluation module
+(``evaluation/amazon_instruments``) validates the exported artifact through its
+standalone CLI in a subprocess; production code never imports it.
 """
 
 from __future__ import annotations
@@ -29,7 +28,7 @@ from user_simulator_project import simulation_run_v1 as contract
 from user_simulator_project.__main__ import main
 
 EXPECTED_SCHEMA_HASH = "70256fa957a3103e2892f3e3a22e67b23b2a85c1a9ac66c05b18a7418f0da85c"
-B_REPO = Path(__file__).resolve().parents[2] / "amazon-instruments-evaluation-agent"
+B_REPO = Path(__file__).resolve().parents[1] / "evaluation" / "amazon_instruments"
 EVIDENCE_REF_PATTERN = re.compile(r"ev_[0-9a-f]{16}")
 USER_GROUP_PATTERN = re.compile(r"ug_[0-9a-f]{16}")
 FORBIDDEN_KEYS = {
@@ -91,7 +90,7 @@ def _clean_env(cache_root: Path) -> dict[str, str]:
 def test_schema_hash_pinned_and_mirror_matches_canonical() -> None:
     assert contract.schema_hash() == EXPECTED_SCHEMA_HASH
     if not B_REPO.is_dir():
-        pytest.skip("sibling evaluation repository not present")
+        pytest.skip("evaluation module not present")
     code = (
         "from amazon_eval_agent.contracts import simulation_run_v1 as c; "
         "print(c.schema_hash())"
@@ -428,7 +427,7 @@ def test_export_then_evaluation_project_validates_cross_repo(
     tmp_path, monkeypatch
 ) -> None:
     if not B_REPO.is_dir():
-        pytest.skip("sibling evaluation repository not present")
+        pytest.skip("evaluation module not present")
     output, _ = _export(tmp_path, monkeypatch, name="run-b", max_tasks=3)
     artifact = output / export_module.ARTIFACT_FILENAME
     source = json.loads(artifact.read_text(encoding="utf-8"))["source"]
