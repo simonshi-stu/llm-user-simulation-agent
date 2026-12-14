@@ -84,7 +84,7 @@ LLM 初稿 -> 校验 -> 必要时最多修复一次
 
 - **已完成：**在 Amazon Musical Instruments 5-core 子集解析 10,254 条记录，按时间划分 256 / 64 / 64 个训练、验证和测试任务。从零训练 37,603 参数的微型因果模型；先保存预测，再由独立评测按任务 ID 对齐。
 - **64 个独立测试任务：**限制输出为 1–5 星时，微型模型与历史统计基线均覆盖 64/64。两者的 MAE 分别为 **0.641 / 0.656 星**，RMSE 分别为 **1.166 / 1.146 星**。微型模型自由生成未解析出有效星级（0/64），没有评论文本质量结论。
-- **4B 是另一条实验：**正式 Qwen3-4B 评论训练最近可恢复检查点为第 4,292 步；本次 4B 评分加评论试验因环境未就绪未执行。没有对应的独立测试成绩。
+- **4B 实验线已冻结（2026-12-14）：**Qwen3-4B QLoRA 只训练到第 4,292 步，约看过 69.9 万条训练样本中的 3.4 万条（约 5%），而且只训练了评论、没训练评分。再训练完全量需要几十小时 GPU，和这个项目的目标（验证评测方法）不成比例，所以停止，不再跑 Colab。没有 4B 的独立测试成绩。
 
 [查看本次汇总数据](docs/experiments/2026-11-19-aggregate-results.json)。这是一次固定种子的小样本复现；没有上传原始评论、用户标识、逐条输出、标签或权重。
 
@@ -158,7 +158,7 @@ Paired on the 5 examples every system rated:
 
 ### 真实模型从哪里接入
 
-Qwen3-4B 试验在 Colab A100 上用另一个私有的试验工具运行，产出 `model-predictions.jsonl` 和 `model-score.json`。预测文件每行是 `{"example_id": ..., "prediction": {"status": ..., "stars": ..., "review": ...}}`，可以直接交给同一个评分器：
+（4B 实验线已冻结，以下只说明接口。）Qwen3-4B 试验原计划在 Colab A100 上用另一个私有的试验工具运行，产出 `model-predictions.jsonl` 和 `model-score.json`。预测文件每行是 `{"example_id": ..., "prediction": {"status": ..., "stars": ..., "review": ...}}`，可以直接交给同一个评分器：
 
 ```powershell
 cd evaluation/amazon_instruments

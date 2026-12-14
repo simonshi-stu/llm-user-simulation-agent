@@ -150,7 +150,7 @@ The mirror tests in `evaluation/amazon_instruments/tests` now actually run: they
 
 ### Where a real model plugs in
 
-The Qwen3-4B pilot runs on a Colab A100 with a separate, private pilot tool and produces `model-predictions.jsonl` and `model-score.json`. Each prediction line is `{"example_id": ..., "prediction": {"status": ..., "stars": ..., "review": ...}}` and can go straight into the same scorer:
+(The 4B line is frozen as of 2026-12-14: the QLoRA adapter only reached step 4,292, about 5% of the 698,727 training examples, trained on reviews only. Finishing would take tens of GPU hours, out of proportion to this project's goal of validating the evaluation method. Only the interface is described below.) The Qwen3-4B pilot was planned to run on a Colab A100 with a separate, private pilot tool and produces `model-predictions.jsonl` and `model-score.json`. Each prediction line is `{"example_id": ..., "prediction": {"status": ..., "stars": ..., "review": ...}}` and can go straight into the same scorer:
 
 ```powershell
 cd evaluation/amazon_instruments
